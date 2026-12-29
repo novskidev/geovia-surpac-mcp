@@ -1,5 +1,7 @@
 """Offline tests: a fake Surpac Remote Control server backed by a real Tcl interpreter."""
 
+import json
+import math
 import os
 import socket
 import sys
@@ -105,6 +107,44 @@ def main():
         assert "no output file" in server.surpac_run_python("x = 1")
     finally:
         sb.run_tcl = real_run_tcl
+
+    # pit design: rectangle against the analytic volume, A(d) = 8000 + 360d + 4d^2
+    pit_path = os.path.join(tempfile.mkdtemp(), "pit.str")
+    args = dict(bench_height=10, batter_angle=70, berm_width=5, benches=5, density=2.5)
+    rect = [[1000, 5000], [1100, 5000], [1100, 5080], [1000, 5080]]
+    rep = json.loads(server.surpac_design_pit(pit_path, base_points=rect, base_z=100, **args))
+    face = 10 / math.tan(math.radians(70))
+    prim = lambda d: 8000 * d + 180 * d ** 2 + 4 * d ** 3 / 3  # noqa: E731
+    want = sum((prim(i * (face + 5) + face) - prim(i * (face + 5))) * 10 / face for i in range(5))
+    assert abs(rep["total_volume_m3"] - want) < 0.1, (rep["total_volume_m3"], want)
+    assert abs(rep["total_tonnes"] - want * 2.5) < 0.1
+    assert rep["top_z"] == 150
+    assert abs(rep["overall_slope_deg"] - math.degrees(math.atan(50 / (5 * face + 20)))) < 0.01
+    segs = sstr.read_str(pit_path)["segments"]
+    assert len(segs) == 10 and all(sstr.segment_stats(s["points"])["closed"] for s in segs)
+    top = sstr.segment_stats(segs[-1]["points"])
+    assert abs(top["area_plan"] - rep["benches"][-1]["crest_area_m2"]) < 1
+    assert "File exists" in server.surpac_design_pit(pit_path, base_points=rect, base_z=100, **args)
+
+    # concave base read from a file: outlines stay valid and berms keep their width
+    from shapely.geometry import Polygon
+    base_path = os.path.join(os.path.dirname(pit_path), "base.str")
+    ell = [(0, 0), (120, 0), (120, 40), (50, 40), (50, 100), (0, 100), (0, 0)]
+    sstr.write_str(base_path, [{"string": 7, "points": [{"x": x, "y": y, "z": 20} for x, y in ell]}])
+    server.surpac_design_pit(pit_path, base_path=base_path, overwrite=True, **args)
+    polys = [Polygon([(q["x"], q["y"]) for q in s["points"]]) for s in sstr.read_str(pit_path)["segments"]]
+    assert all(q.is_valid for q in polys)
+    assert all(b.contains(a) for a, b in zip(polys, polys[1:]))
+    for crest, toe in zip(polys[1::2], polys[2::2]):
+        assert abs(crest.exterior.distance(toe.exterior) - 5) < 0.01
+
+    for bad in (dict(batter_angle=0), dict(bench_height=-1), dict(benches=0), dict(berm_width=float("nan"))):
+        try:
+            server.surpac_design_pit(pit_path, base_path=base_path, overwrite=True, **{**args, **bad})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted {bad}")
 
     # docs
     if docs.docs_root():

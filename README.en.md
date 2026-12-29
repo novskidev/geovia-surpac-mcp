@@ -24,6 +24,7 @@ An [MCP](https://modelcontextprotocol.io) server that connects Claude to **GEOVI
 - Open and save `.str` strings and `.dtm` surfaces
 - Measure areas, lengths and extents
 - Run Surpac menu functions: DTMs, volumes, string edits and more
+- Create a conceptual pit (toes and crests per bench) with volumes, without ramps
 - Run Python inside Surpac
 - Search the Surpac reference manual installed on your machine
 - Switch between several running Surpac instances
@@ -88,7 +89,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 The installer:
 
 1. checks the Python version,
-2. installs the `mcp` package,
+2. installs the `mcp` and `shapely` packages,
 3. runs the tests (no Surpac needed),
 4. registers the `geovia-surpac` server in Claude Desktop (the old config is copied to `.bak`),
 5. registers it in Claude Code, if installed.
@@ -164,6 +165,12 @@ claude mcp add geovia-surpac --scope user -e PYTHONUTF8=1 -- python "C:\geovia-s
 
 `surpac_read_string_file` and `surpac_write_string_file` work without Surpac running.
 
+### Creating a conceptual pit
+
+Example: *"Create a pit in `C:/data/pit.str` from the base polygon `C:/data/base.str`, 5 benches of 10 m, 70 degree batter, 5 m berm, density 2.5"*.
+
+The result is crest strings (number 1) and toe strings (number 2), volume per bench and the overall slope angle. This version does **not** cover ramps, topography, ore/waste split or slope stability. Volume assumes flat ground at the top crest elevation. Slope parameters must come from a geotechnical study and a mine engineer should review the design.
+
 ### Running menu functions from a macro
 
 When Claude does not know a menu function's parameters:
@@ -221,6 +228,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 | `surpac_run_function` | runs a menu function (`SclFunction`) |
 | `surpac_run_python` | runs Python inside Surpac |
 | `surpac_docs_search` / `surpac_docs_read` | searches and reads the Surpac manual |
+| `surpac_design_pit` | creates conceptual pit strings and a volume report, without Surpac |
 | `surpac_read_string_file` / `surpac_write_string_file` | reads and writes `.str` without Surpac |
 
 **Tip:** for a menu function with unknown parameters, record it once with `MACRO RECORD START` ... `END` and give Claude the `.tcl` file.

@@ -22,10 +22,10 @@ if ([version]$ver -lt [version]"3.10") { Write-Warn2 "Python $ver is too old, ne
 Write-Ok "$py ($ver)"
 
 # 2. Dependencies ---------------------------------------------------------
-Write-Step "Installing dependencies (mcp)"
+Write-Step "Installing dependencies (mcp, shapely)"
 & $py -m pip install --quiet --upgrade -r (Join-Path $here "requirements.txt")
 if ($LASTEXITCODE -ne 0) { Write-Warn2 "pip install failed"; exit 1 }
-Write-Ok "mcp installed"
+Write-Ok "dependencies installed"
 
 # 3. Self-test ------------------------------------------------------------
 Write-Step "Self-test (no Surpac needed)"

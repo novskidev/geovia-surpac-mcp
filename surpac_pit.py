@@ -1,0 +1,94 @@
+"""Conceptual open pit geometry: toe and crest strings from a base polygon, without ramps."""
+
+from __future__ import annotations
+
+import math
+
+from shapely.geometry import Polygon
+
+CREST_STRING = 1
+TOE_STRING = 2
+MAX_BENCHES = 200
+_SLICES = 16  # even; Simpson is exact while the outline keeps its topology
+
+
+def base_from_segments(segments: list[dict], string: int | None = None) -> tuple[list[tuple], float]:
+    """Pick the single closed, level segment of a parsed .str file. Returns (xy points, elevation)."""
+    closed = [s for s in segments
+              if (string is None or s["string"] == string) and len(s["points"]) > 3
+              and (s["points"][0]["x"], s["points"][0]["y"]) == (s["points"][-1]["x"], s["points"][-1]["y"])]
+    if len(closed) != 1:
+        found = [s["string"] for s in closed]
+        raise ValueError(f"need exactly one closed segment as pit base, found {len(closed)} (strings {found})")
+    pts = closed[0]["points"]
+    zs = [p["z"] for p in pts]
+    if max(zs) - min(zs) > 0.001:
+        raise ValueError(f"pit base is not level: Z runs from {min(zs)} to {max(zs)}")
+    return [(p["x"], p["y"]) for p in pts], zs[0]
+
+
+def design_pit(base_xy: list, base_z: float, bench_height: float, batter_angle: float,
+               berm_width: float, benches: int, density: float | None = None) -> tuple[list[dict], dict]:
+    """Expand the base upwards bench by bench. Returns (segments for write_str, report)."""
+    numbers = [base_z, bench_height, batter_angle, berm_width, *(c for p in base_xy for c in p[:2])]
+    if density is not None:
+        numbers.append(density)
+    if not all(math.isfinite(v) for v in numbers):
+        raise ValueError("all inputs must be finite numbers")
+    if bench_height <= 0 or berm_width < 0 or not 0 < batter_angle <= 90:
+        raise ValueError("need bench_height > 0, berm_width >= 0 and 0 < batter_angle <= 90")
+    if not 1 <= benches <= MAX_BENCHES:
+        raise ValueError(f"benches must be 1 to {MAX_BENCHES}")
+    if density is not None and density <= 0:
+        raise ValueError("density must be > 0")
+    if len(base_xy) < 3:
+        raise ValueError("pit base needs at least 3 points")
+    base = Polygon([p[:2] for p in base_xy])
+    if not base.is_valid or base.area <= 0:
+        raise ValueError("pit base polygon is invalid (self-intersecting or zero area)")
+
+    def outline(offset: float) -> Polygon:
+        return base.buffer(offset, join_style="mitre", mitre_limit=5) if offset > 0 else base
+
+    face = 0.0 if batter_angle == 90 else bench_height / math.tan(math.radians(batter_angle))
+    segments: list[dict] = []
+    rows: list[dict] = []
+    islands = False
+
+    def add(poly: Polygon, z: float, string: int, kind: str, bench: int) -> None:
+        nonlocal islands
+        islands = islands or bool(poly.interiors)
+        for ring in (poly.exterior, *poly.interiors):
+            segments.append({"string": string, "points": [
+                {"x": x, "y": y, "z": z, "desc": [kind, f"bench {bench}"]} for x, y in ring.coords]})
+
+    for i in range(benches):
+        start = i * (face + berm_width)
+        toe_z = base_z + i * bench_height
+        toe, crest = outline(start), outline(start + face)
+        add(toe, toe_z, TOE_STRING, "toe", i + 1)
+        add(crest, toe_z + bench_height, CREST_STRING, "crest", i + 1)
+        areas = [outline(start + face * k / _SLICES).area for k in range(_SLICES + 1)]
+        volume = bench_height / (3 * _SLICES) * (
+            areas[0] + 4 * sum(areas[1:-1:2]) + 2 * sum(areas[2:-1:2]) + areas[-1])
+        rows.append({"bench": i + 1, "toe_z": round(toe_z, 3), "crest_z": round(toe_z + bench_height, 3),
+                     "toe_area_m2": round(toe.area, 1), "crest_area_m2": round(crest.area, 1),
+                     "volume_m3": round(volume, 1), "_v": volume})
+
+    total = sum(r.pop("_v") for r in rows)
+    height = benches * bench_height
+    run = benches * face + (benches - 1) * berm_width
+    warnings = ["Conceptual geometry only: no ramp, topography, ore/waste split or slope stability check. "
+                "Volume assumes flat ground at the top crest elevation."]
+    if islands:
+        warnings.append("The walls close around unmined islands; check the outline or use a simpler base.")
+    report = {
+        "base_z": base_z, "top_z": round(base_z + height, 3), "depth_m": round(height, 3),
+        "overall_slope_deg": round(math.degrees(math.atan2(height, run)), 2),
+        "total_volume_m3": round(total, 1),
+        "strings": {"crest": CREST_STRING, "toe": TOE_STRING},
+        "benches": rows, "warnings": warnings,
+    }
+    if density is not None:
+        report["total_tonnes"] = round(total * density, 1)
+    return segments, report

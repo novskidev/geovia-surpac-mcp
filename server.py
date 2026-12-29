@@ -15,6 +15,7 @@ from mcp.server.mcpserver import MCPServer
 
 import surpac_bridge as sb
 import surpac_docs as docs
+import surpac_pit as pit
 import surpac_str as sstr
 
 INSTRUCTIONS = """
@@ -33,6 +34,8 @@ Workflow:
    numpy/pandas/geopandas/geolime etc.; it cannot call SCL directly, so exchange data via files.
 5. String files (.str): records are string_no, Y(northing), X(easting), Z, D1... Use the offline
    tools to read/write them, then load them into Surpac.
+6. surpac_design_pit makes conceptual pit strings without ramps. Ask the user for the slope
+   parameters instead of assuming them, and pass on the warnings in its report.
 Always tell the user before destructive actions (overwriting/deleting files, closing layers).
 Paths in Tcl: use forward slashes or doubled backslashes.
 """
@@ -244,6 +247,37 @@ def surpac_write_string_file(path: str, segments_json: str, name: str = "claude"
         segs.append({"string": s.get("string", 1), "points": pts})
     n = sstr.write_str(path, segs, name=name, purpose=purpose)
     return f"Wrote {n} points in {len(segs)} segments to {path}"
+
+
+# --------------------------------------------------------------------------- pit design
+
+@mcp.tool()
+def surpac_design_pit(output_path: str, bench_height: float, batter_angle: float, berm_width: float,
+                      benches: int, base_path: str | None = None, base_string: int | None = None,
+                      base_points: list[list[float]] | None = None, base_z: float | None = None,
+                      density: float | None = None, overwrite: bool = False) -> str:
+    """Design a conceptual open pit (no ramp) upwards from its base and write toe/crest strings
+    to a .str file (no Surpac needed). Returns volume per bench and the overall slope angle.
+
+    Base: either base_path (.str with one closed level segment; base_string picks a string number)
+    or base_points [[x, y], ...] (x=easting) plus base_z. Units: metres, degrees, density in t/m3.
+    Crests are string 1, toes string 2. Set overwrite only after the user confirms."""
+    if (base_path is None) == (base_points is None):
+        raise ValueError("give either base_path or base_points")
+    if base_path is not None:
+        points, file_z = pit.base_from_segments(sstr.read_str(base_path)["segments"], base_string)
+        z = file_z if base_z is None else base_z
+        if os.path.exists(output_path) and os.path.samefile(base_path, output_path):
+            raise ValueError("output_path must differ from base_path")
+    else:
+        if base_z is None:
+            raise ValueError("base_points needs base_z")
+        points, z = base_points, base_z
+    if os.path.exists(output_path) and not overwrite:
+        return f"File exists: {output_path}. Confirm with the user, then call again with overwrite=true."
+    segments, report = pit.design_pit(points, z, bench_height, batter_angle, berm_width, benches, density)
+    sstr.write_str(output_path, segments, name="pit", purpose="conceptual pit design")
+    return json.dumps({"file": output_path, **report}, ensure_ascii=False, indent=1)
 
 
 # --------------------------------------------------------------------------- helpers

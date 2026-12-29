@@ -24,6 +24,7 @@ Server [MCP](https://modelcontextprotocol.io) yang menghubungkan Claude dengan *
 - Membuka dan menyimpan file string `.str` dan surface `.dtm`
 - Menghitung luas, panjang, dan extent
 - Menjalankan fungsi menu Surpac: DTM, volume, edit string, dan lainnya
+- Membuat pit konseptual (toe dan crest per bench) beserta volumenya, tanpa ramp
 - Menjalankan Python di dalam Surpac
 - Mencari di manual Surpac yang terpasang di komputer Anda
 - Berpindah antar beberapa Surpac yang terbuka
@@ -88,7 +89,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 Installer akan:
 
 1. memeriksa versi Python,
-2. memasang paket `mcp`,
+2. memasang paket `mcp` dan `shapely`,
 3. menjalankan tes (tidak butuh Surpac),
 4. mendaftarkan server `geovia-surpac` di Claude Desktop (file konfigurasi lama disalin ke `.bak`),
 5. mendaftarkan server di Claude Code, jika terpasang.
@@ -164,6 +165,12 @@ claude mcp add geovia-surpac --scope user -e PYTHONUTF8=1 -- python "C:\geovia-s
 
 `surpac_read_string_file` dan `surpac_write_string_file` bisa dipakai tanpa Surpac berjalan.
 
+### Membuat pit konseptual
+
+Contoh: *"Buat pit di `C:/data/pit.str` dari poligon dasar `C:/data/base.str`, 5 bench setinggi 10 m, batter 70 derajat, berm 5 m, densitas 2.5"*.
+
+Hasilnya string crest (nomor 1) dan toe (nomor 2), volume per bench, dan sudut lereng overall. Versi ini **belum mencakup** ramp, topografi, pemisahan ore/waste, dan analisis kestabilan lereng. Volume dihitung dengan asumsi permukaan datar di elevasi crest teratas. Parameter lereng harus berasal dari kajian geoteknik dan desain perlu diperiksa mine engineer.
+
 ### Menjalankan fungsi menu lewat macro
 
 Jika Claude belum tahu parameter sebuah fungsi menu:
@@ -221,6 +228,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 | `surpac_run_function` | menjalankan fungsi menu (`SclFunction`) |
 | `surpac_run_python` | menjalankan Python di dalam Surpac |
 | `surpac_docs_search` / `surpac_docs_read` | mencari dan membaca manual Surpac |
+| `surpac_design_pit` | membuat string pit konseptual dan laporan volume, tanpa Surpac |
 | `surpac_read_string_file` / `surpac_write_string_file` | membaca dan menulis `.str` tanpa Surpac |
 
 **Tips:** untuk fungsi menu yang parameternya belum diketahui, rekam sekali dengan `MACRO RECORD START` ... `END`, lalu berikan file `.tcl`-nya ke Claude.
