@@ -115,7 +115,7 @@ def _narrowest(inner: list, outer: list, width: float) -> float:
 
 
 def design(*args, width: float, **kw):
-    """Returns (list of (toe, crest, volume), ramp inner xyz, ramp outer xyz, info)."""
+    """Returns (list of (toe, crest, volume, section), ramp inner xyz, ramp outer xyz, info)."""
     # The road is laid out along the rays; where the wall runs askew to them it is narrower than
     # that, so widen the layout until the narrowest spot has the requested width.
     road = width
@@ -165,7 +165,7 @@ def _build(base: Polygon, base_z: float, bench_height: float, face: float, berm:
         toe_d[k] = np.maximum(toe_d[k], core[k] + road)
         toe = _single(rays.polygon(toe_d))
 
-        def section(frac: float) -> Polygon:
+        def section(frac: float, toe=toe, core=core, climb=climb, t=t) -> Polygon:
             """Excavated outline at a fraction of the bench height."""
             grown = toe.buffer(face * frac, quad_segs=32) if face * frac > 0 else toe
             d = np.zeros(size)
@@ -177,7 +177,7 @@ def _build(base: Polygon, base_z: float, bench_height: float, face: float, berm:
         volume = bench_height / (3 * _SLICES) * (
             areas[0] + 4 * sum(areas[1:-1:2]) + 2 * sum(areas[2:-1:2]) + areas[-1])
         crest = section(1.0)
-        out.append((toe, crest, volume))
+        out.append((toe, crest, volume, section))
 
         inner = core[land % size] - shift * (1 - land_len / land_len[-1])
         for dst, d in ((inner_xyz, inner), (outer_xyz, inner + road)):

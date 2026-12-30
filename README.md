@@ -24,7 +24,7 @@ Server [MCP](https://modelcontextprotocol.io) yang menghubungkan Claude dengan *
 - Membuka dan menyimpan file string `.str` dan surface `.dtm`
 - Menghitung luas, panjang, dan extent
 - Menjalankan fungsi menu Surpac: DTM, volume, edit string, dan lainnya
-- Membuat pit konseptual (toe dan crest per bench) beserta volumenya, dengan atau tanpa ramp spiral
+- Membuat pit konseptual (toe dan crest per bench) beserta volumenya, dengan atau tanpa ramp spiral dan topografi
 - Menjalankan Python di dalam Surpac
 - Mencari di manual Surpac yang terpasang di komputer Anda
 - Berpindah antar beberapa Surpac yang terbuka
@@ -173,7 +173,9 @@ Hasilnya string crest (nomor 1) dan toe (nomor 2), volume per bench, dan sudut l
 
 Untuk menambah ramp, sebutkan lebar, gradien, titik awal di dasar pit, dan arahnya: *"...tambahkan ramp lebar 25 m, gradien 10%, mulai dari X=1000 Y=5000, naik searah jarum jam"*. Tepi dalam ramp menjadi string 3 dan tepi luar string 4. Ada landing datar di setiap bench (default sepanjang lebar ramp). Ramp hanya didukung untuk dasar pit **cembung (convex)**. Gradien diukur di garis tengah, jadi sisi dalam tikungan lebih curam. Radius putar truk, tanggul pengaman, dan drainase tidak diperiksa.
 
-Tool ini **belum mencakup** topografi, pemisahan ore/waste, dan analisis kestabilan lereng. Volume dihitung dengan asumsi permukaan datar di elevasi crest teratas. Parameter lereng harus berasal dari kajian geoteknik dan desain perlu diperiksa mine engineer.
+Untuk memakai topografi, sebutkan file `.str` berisi kontur atau titik elevasi: *"...pakai topografi `C:/data/topo.str`"*. Volume, string, dan ramp lalu berhenti di permukaan tanah, dan garis daylight menjadi string 5. Jumlah bench harus cukup untuk melewati tanah tertinggi, dan survei harus mencakup seluruh pit. Permukaan dibuat dengan triangulasi biasa **tanpa breakline**, jadi hasilnya bisa berbeda dari DTM Surpac. File `.dtm` belum bisa dibaca.
+
+Tool ini **belum mencakup** pemisahan ore/waste, dan analisis kestabilan lereng. Tanpa topografi, volume dihitung dengan asumsi permukaan datar di elevasi crest teratas. Parameter lereng harus berasal dari kajian geoteknik dan desain perlu diperiksa mine engineer.
 
 ### Menjalankan fungsi menu lewat macro
 

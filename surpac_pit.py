@@ -7,9 +7,11 @@ import math
 from shapely.geometry import LineString, Polygon
 
 import surpac_ramp as ramps
+import surpac_topo as topos
 
 CREST_STRING = 1
 TOE_STRING = 2
+DAYLIGHT_STRING = 5
 MAX_BENCHES = 200
 _SLICES = 16  # even; Simpson is exact while the outline keeps its topology
 
@@ -31,9 +33,10 @@ def base_from_segments(segments: list[dict], string: int | None = None) -> tuple
 
 def design_pit(base_xy: list, base_z: float, bench_height: float, batter_angle: float,
                berm_width: float, benches: int, density: float | None = None,
-               ramp: dict | None = None) -> tuple[list[dict], dict]:
+               ramp: dict | None = None, topo: topos.Topo | None = None) -> tuple[list[dict], dict]:
     """Expand the base upwards bench by bench. Returns (segments for write_str, report).
-    ramp: {"width", "grade_pct", "start": [x, y], "clockwise", "landing"} or None."""
+    ramp: {"width", "grade_pct", "start": [x, y], "clockwise", "landing"} or None.
+    topo: ground surface that limits the pit, or None for flat ground at the top crest."""
     numbers = [base_z, bench_height, batter_angle, berm_width, *(c for p in base_xy for c in p[:2])]
     if density is not None:
         numbers.append(density)
@@ -64,13 +67,15 @@ def design_pit(base_xy: list, base_z: float, bench_height: float, batter_angle: 
     rows: list[dict] = []
     islands = False
 
-    def add(poly: Polygon, z: float, string: int, kind: str, bench: int) -> None:
-        nonlocal islands
-        islands = islands or bool(poly.interiors)
-        for ring in (poly.exterior, *poly.interiors):
+    def add(lines: list, z: float, string: int, kind: str, bench: int) -> None:
+        for line in lines:
             segments.append({"string": string, "points": [
-                {"x": x, "y": y, "z": z, "desc": [kind, f"bench {bench}"]} for x, y in ring.coords]})
+                {"x": x, "y": y, "z": z, "desc": [kind, f"bench {bench}"]} for x, y in line]})
 
+    def rings(poly: Polygon) -> list:
+        return [list(ring.coords) for ring in (poly.exterior, *poly.interiors)]
+
+    shells = []
     ramped = None
     if ramp:
         ramped, inner, outer, ramp_info = ramps.design(
@@ -81,12 +86,19 @@ def design_pit(base_xy: list, base_z: float, bench_height: float, batter_angle: 
         start = i * (face + berm_width)
         toe_z = base_z + i * bench_height
         if ramped:
-            toe, crest, volume = ramped[i]
+            toe, crest, volume, section = ramped[i]
             toe, crest = toe.simplify(0.01), crest.simplify(0.01)
         else:
             toe, crest = outline(start), outline(start + face)
-        add(toe, toe_z, TOE_STRING, "toe", i + 1)
-        add(crest, toe_z + bench_height, CREST_STRING, "crest", i + 1)
+
+            def section(frac: float, start=start) -> Polygon:
+                return outline(start + face * frac)
+        islands = islands or bool(toe.interiors or crest.interiors)
+        shells.append((toe_z, toe, crest, section))
+        if topo:
+            continue
+        add(rings(toe), toe_z, TOE_STRING, "toe", i + 1)
+        add(rings(crest), toe_z + bench_height, CREST_STRING, "crest", i + 1)
         if not ramped:
             areas = [outline(start + face * k / _SLICES).area for k in range(_SLICES + 1)]
             volume = bench_height / (3 * _SLICES) * (
@@ -95,11 +107,28 @@ def design_pit(base_xy: list, base_z: float, bench_height: float, batter_angle: 
                      "toe_area_m2": round(toe.area, 1), "crest_area_m2": round(crest.area, 1),
                      "volume_m3": round(volume, 1), "_v": volume})
 
+    if topo:
+        cut, daylight, topo_info, topo_warnings = topos.cut(topo, shells, bench_height, base)
+        for i, c in enumerate(cut):
+            z, top = shells[i][0], shells[i][0] + bench_height
+            add(c["toe"], z, TOE_STRING, "toe", i + 1)
+            add(c["crest"], top, CREST_STRING, "crest", i + 1)
+            rows.append({"bench": i + 1, "toe_z": round(z, 3), "crest_z": round(top, 3),
+                         "toe_area_m2": round(c["toe_area"], 1), "crest_area_m2": round(c["crest_area"], 1),
+                         "volume_m3": round(c["volume"], 1), "_v": c["volume"]})
+        for line in daylight:
+            segments.append({"string": DAYLIGHT_STRING, "points": [
+                {"x": x, "y": y, "z": z, "desc": ["daylight"]} for x, y, z in line]})
+
     total = sum(r.pop("_v") for r in rows)
     height = benches * bench_height
     run = benches * face + (benches - 1) * berm_width
-    warnings = [f"Conceptual geometry only: no {'' if ramp else 'ramp, '}topography, ore/waste split or slope stability check. "
-                "Volume assumes flat ground at the top crest elevation."]
+    missing = [*([] if ramp else ["ramp"]), *([] if topo else ["topography"]), "ore/waste split"]
+    warnings = [f"Conceptual geometry only: no {', '.join(missing)} or slope stability check."]
+    if topo:
+        warnings += topo_warnings
+    else:
+        warnings.append("Volume assumes flat ground at the top crest elevation.")
     if islands:
         warnings.append("The walls close around unmined islands; check the outline or use a simpler base.")
     report = {
@@ -109,7 +138,16 @@ def design_pit(base_xy: list, base_z: float, bench_height: float, batter_angle: 
         "strings": {"crest": CREST_STRING, "toe": TOE_STRING},
         "benches": rows, "warnings": warnings,
     }
+    if topo:
+        report["topography"] = topo_info
+        report["strings"]["daylight"] = DAYLIGHT_STRING
     if ramp:
+        if topo:
+            inner, outer, exit_info, ramp_warnings = topos.trim_ramp(topo, inner, outer)
+            for key in ("road_length_m", "landing_length_m", "average_grade_pct_incl_landings"):
+                del ramp_info[key]  # they describe the untrimmed ramp
+            ramp_info.update(exit_info)
+            warnings += ramp_warnings
         for string, kind, line in ((ramps.RAMP_INNER_STRING, "ramp inner", inner),
                                    (ramps.RAMP_OUTER_STRING, "ramp outer", outer)):
             segments.append({"string": string, "points": [

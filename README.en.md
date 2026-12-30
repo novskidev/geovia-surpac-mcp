@@ -24,7 +24,7 @@ An [MCP](https://modelcontextprotocol.io) server that connects Claude to **GEOVI
 - Open and save `.str` strings and `.dtm` surfaces
 - Measure areas, lengths and extents
 - Run Surpac menu functions: DTMs, volumes, string edits and more
-- Create a conceptual pit (toes and crests per bench) with volumes, with or without a spiral ramp
+- Create a conceptual pit (toes and crests per bench) with volumes, with or without a spiral ramp and topography
 - Run Python inside Surpac
 - Search the Surpac reference manual installed on your machine
 - Switch between several running Surpac instances
@@ -173,7 +173,9 @@ The result is crest strings (number 1) and toe strings (number 2), volume per be
 
 To add a ramp, give its width, grade, starting point on the pit base and direction: *"...add a 25 m wide ramp at 10%, starting at X=1000 Y=5000, climbing clockwise"*. The ramp inner edge is string 3 and the outer edge string 4. Each bench has a flat landing (default length: the ramp width). Ramps need a **convex** pit base. Grade is measured on the centreline, so the inside of a bend is steeper. Truck turning radius, safety bunds and drainage are not checked.
 
-This tool does **not** cover topography, ore/waste split or slope stability. Volume assumes flat ground at the top crest elevation. Slope parameters must come from a geotechnical study and a mine engineer should review the design.
+To use a topography, name a `.str` file with contours or spot heights: *"...use the topography `C:/data/topo.str`"*. Volume, strings and ramp then stop at the ground surface, and the daylight line is string 5. Use enough benches to get above the highest ground, and a survey that covers the whole pit. The surface is a plain triangulation **without breaklines**, so it can differ from a Surpac DTM. `.dtm` files cannot be read yet.
+
+This tool does **not** cover ore/waste split or slope stability. Without a topography, volume assumes flat ground at the top crest elevation. Slope parameters must come from a geotechnical study and a mine engineer should review the design.
 
 ### Running menu functions from a macro
 

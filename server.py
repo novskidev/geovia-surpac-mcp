@@ -17,6 +17,7 @@ import surpac_bridge as sb
 import surpac_docs as docs
 import surpac_pit as pit
 import surpac_str as sstr
+import surpac_topo as topos
 
 INSTRUCTIONS = """
 You control a running GEOVIA Surpac through its Remote Control socket.
@@ -34,7 +35,7 @@ Workflow:
    numpy/pandas/geopandas/geolime etc.; it cannot call SCL directly, so exchange data via files.
 5. String files (.str): records are string_no, Y(northing), X(easting), Z, D1... Use the offline
    tools to read/write them, then load them into Surpac.
-6. surpac_design_pit makes conceptual pit strings, optionally with one spiral ramp. Ask the user for
+6. surpac_design_pit makes conceptual pit strings, optionally with one spiral ramp and cut by a topography. Ask the user for
    the slope and ramp parameters instead of assuming them, and pass on the warnings in its report.
 Always tell the user before destructive actions (overwriting/deleting files, closing layers).
 Paths in Tcl: use forward slashes or doubled backslashes.
@@ -258,7 +259,7 @@ def surpac_design_pit(output_path: str, bench_height: float, batter_angle: float
                       density: float | None = None, ramp_width: float | None = None,
                       ramp_grade_pct: float | None = None, ramp_start: list[float] | None = None,
                       ramp_clockwise: bool = True, ramp_landing: float | None = None,
-                      overwrite: bool = False) -> str:
+                      topo_path: str | None = None, overwrite: bool = False) -> str:
     """Design a conceptual open pit upwards from its base and write toe/crest strings
     to a .str file (no Surpac needed). Returns volume per bench and the overall slope angle.
 
@@ -267,7 +268,10 @@ def surpac_design_pit(output_path: str, bench_height: float, batter_angle: float
     Ramp (optional, convex base only): give ramp_width, ramp_grade_pct (10 = 10 %) and ramp_start
     [x, y], the point on the base where the road leaves the floor. It spirals up along the wall,
     with a flat ramp_landing per bench (default: ramp width).
-    Crests are string 1, toes 2, ramp inner edge 3, ramp outer edge 4. Set overwrite only after the user confirms."""
+    Topography (optional): topo_path, a .str whose points (contours or spot heights) describe the
+    ground. Volume, strings and ramp then stop at the ground surface. Without it the ground is
+    assumed flat at the top crest. Choose enough benches to get above the highest ground.
+    Crests are string 1, toes 2, ramp inner edge 3, ramp outer edge 4, daylight line 5. Set overwrite only after the user confirms."""
     if (base_path is None) == (base_points is None):
         raise ValueError("give either base_path or base_points")
     if base_path is not None:
@@ -279,6 +283,8 @@ def surpac_design_pit(output_path: str, bench_height: float, batter_angle: float
         if base_z is None:
             raise ValueError("base_points needs base_z")
         points, z = base_points, base_z
+    if topo_path and os.path.exists(output_path) and os.path.samefile(topo_path, output_path):
+        raise ValueError("output_path must differ from topo_path")
     if os.path.exists(output_path) and not overwrite:
         return f"File exists: {output_path}. Confirm with the user, then call again with overwrite=true."
     given = [v is not None for v in (ramp_width, ramp_grade_pct, ramp_start)]
@@ -286,7 +292,8 @@ def surpac_design_pit(output_path: str, bench_height: float, batter_angle: float
         raise ValueError("a ramp needs ramp_width, ramp_grade_pct and ramp_start")
     ramp = {"width": ramp_width, "grade_pct": ramp_grade_pct, "start": ramp_start, "clockwise": ramp_clockwise,
             "landing": ramp_width if ramp_landing is None else ramp_landing} if all(given) else None
-    segments, report = pit.design_pit(points, z, bench_height, batter_angle, berm_width, benches, density, ramp)
+    segments, report = pit.design_pit(points, z, bench_height, batter_angle, berm_width, benches, density, ramp,
+                                      topos.Topo(sstr.read_str(topo_path)["segments"]) if topo_path else None)
     sstr.write_str(output_path, segments, name="pit", purpose="conceptual pit design")
     return json.dumps({"file": output_path, **report}, ensure_ascii=False, indent=1)
 

@@ -184,6 +184,74 @@ def main():
         benches=8, ramp_width=12, ramp_grade_pct=8, ramp_start=[1100, 5080]))
     assert rep["ramp"]["narrowest_width_m"] >= 11.98, rep["ramp"]
 
+    # topography
+    import numpy as np
+    topo_path = os.path.join(os.path.dirname(pit_path), "topo.str")
+
+    def survey(ground, x0=850, x1=1250, y0=4850, y1=5230):
+        pts = [{"x": x, "y": y, "z": ground(x, y)} for x in range(x0, x1 + 1, 20) for y in range(y0, y1 + 1, 20)]
+        sstr.write_str(topo_path, [{"string": 1, "points": pts}])
+
+    def run_topo(**kw):
+        r = json.loads(server.surpac_design_pit(pit_path, base_z=100, topo_path=topo_path, overwrite=True,
+                                                **{"base_points": rect, **args, **kw}))
+        return r, sstr.read_str(pit_path)["segments"]
+
+    # flat ground at the top crest gives the same pit as no topography; at a berm it stops there
+    survey(lambda x, y: 150)
+    rep, segs = run_topo()
+    assert abs(rep["total_volume_m3"] - plain) < 5, (rep["total_volume_m3"], plain)
+    assert abs(rep["topography"]["daylight_area_m2"] - rep["benches"][-1]["crest_area_m2"]) < 1
+    assert len(segs) == 11
+    survey(lambda x, y: 120)
+    rep, segs = run_topo()
+    assert abs(rep["total_volume_m3"] - sum(b["volume_m3"] for b in rep["benches"][:2])) < 0.2
+    assert abs(rep["topography"]["daylight_area_m2"] - rep["benches"][1]["crest_area_m2"]) < 1
+
+    # vertical walls under sloping ground: mean height times area
+    survey(lambda x, y: 130 + 0.1 * (x - 1000))
+    rep, _ = run_topo(batter_angle=90, berm_width=0)
+    assert abs(rep["total_volume_m3"] - 8000 * 35) < 20, rep["total_volume_m3"]
+    assert abs(rep["topography"]["daylight_area_m2"] - 8000) < 1
+
+    # sloping ground over benched walls, against a pit surface computed point by point
+    plane = lambda x, y: 125 + 0.08 * (x - 1050) + 0.05 * (y - 5040)  # noqa: E731
+    survey(plane)
+    rep, segs = run_topo()
+    gx, gy = np.meshgrid(np.arange(900.25, 1200, 0.5), np.arange(4900.25, 5180, 0.5))
+    d = np.maximum.reduce([1000 - gx, gx - 1100, 5000 - gy, gy - 5080, np.zeros_like(gx)])
+    bench = np.floor(d / (face + 5))
+    pit_z = 100 + 10 * bench + np.minimum((d - bench * (face + 5)) / face, 1) * 10
+    depth = np.maximum(plane(gx, gy) - pit_z, 0)
+    assert abs(rep["total_volume_m3"] / (depth.sum() / 4) - 1) < 0.002, (rep["total_volume_m3"], depth.sum() / 4)
+    assert abs(rep["topography"]["daylight_area_m2"] / ((depth > 0).sum() / 4) - 1) < 0.01
+    assert any(not sstr.segment_stats(s["points"])["closed"] for s in segs if s["string"] == 1)
+    for s in segs:
+        for q in s["points"]:
+            gap = plane(q["x"], q["y"]) - q["z"]
+            assert abs(gap) < 0.02 if s["string"] == 5 else gap > -0.02, (s["string"], q)
+
+    # the ramp ends on the ground, at full width
+    no_ramp = rep["total_volume_m3"]
+    rep, segs = run_topo(ramp_width=25, ramp_grade_pct=10, ramp_start=[1000, 5000])
+    assert rep["total_volume_m3"] > no_ramp
+    x, y, z = rep["ramp"]["exit_xyz"]
+    assert abs(plane(x, y) - z) < 0.02, rep["ramp"]
+    a, b = (s["points"][-1] for s in segs if s["string"] in (3, 4))
+    # the layout may be a little wider, to keep 25 m where the wall runs askew
+    assert 24.95 < math.dist((a["x"], a["y"]), (b["x"], b["y"])) < 28
+
+    # too few benches, a survey that is too small, a base above ground
+    for kw, area in ((dict(benches=1), {}), ({}, dict(x0=990, x1=1110, y0=4990, y1=5090)), (dict(base_z=300), {})):
+        survey(plane, **area)
+        try:
+            server.surpac_design_pit(pit_path, base_points=rect, topo_path=topo_path, overwrite=True,
+                                     **{"base_z": 100, **args, **kw})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted {kw} {area}")
+
     for bad in (dict(ramp_width=25), dict(ramp_width=25, ramp_grade_pct=10, ramp_start=[0, 0])):
         try:  # incomplete ramp, then a ramp on the concave base
             server.surpac_design_pit(pit_path, base_path=base_path, overwrite=True, **{**args, **bad})
