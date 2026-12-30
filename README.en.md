@@ -26,6 +26,7 @@ An [MCP](https://modelcontextprotocol.io) server that connects Claude to **GEOVI
 - Run Surpac menu functions: DTMs, volumes, string edits and more
 - Create a conceptual pit (toes and crests per bench) with volumes, with or without a spiral ramp and topography
 - Create a conceptual waste dump with volume and capacity
+- Validate drillhole data (CSV) and make composites
 - Run Python inside Surpac
 - Search the Surpac reference manual installed on your machine
 - Switch between several running Surpac instances
@@ -184,6 +185,19 @@ Example: *"Create a dump in `C:/data/dump.str` from the top platform `C:/data/to
 
 The dump is built from the **top platform down** to the ground surface. Lifts are counted from the top. The result is crests (string 1), toes (string 2), the dump limit on the ground (string 5), volume per lift and capacity in bcm. Swell is the net value after compaction. A ramp is optional: give its width, grade and the point on the platform edge where it arrives (strings 3 and 4, convex platform only). Without a topography the ground is assumed flat at the toe of the lowest lift. Stability, foundation, drainage and rehabilitation are **not checked**.
 
+### Drillhole validation and composites
+
+Example: *"Validate the drillholes in `C:/data/collar.csv`, `C:/data/survey.csv`, `C:/data/assay.csv`"*, then *"Make 2 m composites in `C:/data/composites.csv`"*.
+
+- **Columns:** common names are recognised (such as `HoleID`, `Easting`, `Northing`, `RL`, `EOH`, `Depth`, `Azimuth`, `Dip`, `From`, `To`). Tell Claude about other names. Check `columns_used` in the validation result.
+- **Dip:** `-90` is straight down by default. Say so if your data uses `90`.
+- **Below detection:** `<0.01` and `-0.01` count as half by default; zero or missing are options. `-99`, `-999` and the like are missing.
+- **Composites:** fixed length from the collar, length weighted, with minimum curvature coordinates. Parts sampled for less than 50% are dropped (adjustable).
+- **Bad data:** compositing stops until errors are fixed, or the bad holes are skipped with your approval.
+- **`.str` output:** string 1, D1 hole, D2 from, D3 to, D4 and up the grades.
+
+Composites do **not follow geological domains**, and no top-cut or density weighting is applied. Azimuths are taken as grid north.
+
 ### Running menu functions from a macro
 
 When Claude does not know a menu function's parameters:
@@ -243,6 +257,8 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 | `surpac_docs_search` / `surpac_docs_read` | searches and reads the Surpac manual |
 | `surpac_design_pit` | creates conceptual pit strings and a volume report, without Surpac |
 | `surpac_design_dump` | creates conceptual waste dump strings, volume and capacity, without Surpac |
+| `surpac_validate_drillholes` | checks collar, survey and assay CSV files, without Surpac |
+| `surpac_composite_drillholes` | writes composites with XYZ to `.csv` or `.str`, without Surpac |
 | `surpac_read_string_file` / `surpac_write_string_file` | reads and writes `.str` without Surpac |
 
 **Tip:** for a menu function with unknown parameters, record it once with `MACRO RECORD START` ... `END` and give Claude the `.tcl` file.

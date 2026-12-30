@@ -26,6 +26,7 @@ Server [MCP](https://modelcontextprotocol.io) yang menghubungkan Claude dengan *
 - Menjalankan fungsi menu Surpac: DTM, volume, edit string, dan lainnya
 - Membuat pit konseptual (toe dan crest per bench) beserta volumenya, dengan atau tanpa ramp spiral dan topografi
 - Membuat waste dump konseptual beserta volume dan kapasitasnya
+- Memvalidasi data bor (CSV) dan membuat komposit
 - Menjalankan Python di dalam Surpac
 - Mencari di manual Surpac yang terpasang di komputer Anda
 - Berpindah antar beberapa Surpac yang terbuka
@@ -184,6 +185,19 @@ Contoh: *"Buat dump di `C:/data/dump.str` dari platform atas `C:/data/top.str`, 
 
 Dump dibentuk dari **platform atas ke bawah** sampai bertemu permukaan tanah. Lift dihitung dari atas. Hasilnya crest (string 1), toe (string 2), batas dump di tanah (string 5), volume per lift, dan kapasitas dalam bcm. Swell adalah nilai bersih setelah pemadatan. Ramp opsional: sebutkan lebar, gradien, dan titik di tepi platform tempat ramp tiba (string 3 dan 4, platform harus cembung). Tanpa topografi, tanah dianggap datar di toe lift terbawah. Kestabilan, pondasi, drainase, dan reklamasi **tidak diperiksa**.
 
+### Validasi database bor dan komposit
+
+Contoh: *"Validasi data bor `C:/data/collar.csv`, `C:/data/survey.csv`, `C:/data/assay.csv`"*, lalu *"Buat komposit 2 m ke `C:/data/komposit.csv`"*.
+
+- **Kolom:** nama umum dikenali otomatis (misalnya `HoleID`, `Easting`, `Northing`, `RL`, `EOH`, `Depth`, `Azimuth`, `Dip`, `From`, `To`). Nama lain bisa disebutkan ke Claude. Periksa `columns_used` di hasil validasi.
+- **Dip:** default `-90` berarti lurus ke bawah. Sebutkan jika data Anda memakai `90`.
+- **Di bawah batas deteksi:** `<0.01` dan `-0.01` dihitung setengahnya secara default; bisa diganti nol atau kosong. `-99`, `-999`, dan sejenisnya dianggap kosong.
+- **Komposit:** panjang tetap dihitung dari collar, dibobot panjang, dengan koordinat minimum curvature. Bagian yang tersampel kurang dari 50% dibuang (bisa diubah).
+- **Data bermasalah:** komposit ditolak sampai kesalahan diperbaiki, atau lubang yang salah dilewati atas persetujuan Anda.
+- **Output `.str`:** string 1, D1 lubang, D2 from, D3 to, D4 dan seterusnya kadar.
+
+Komposit **tidak mengikuti domain geologi**, dan tidak ada top-cut maupun pembobotan densitas. Azimuth dianggap terhadap utara grid.
+
 ### Menjalankan fungsi menu lewat macro
 
 Jika Claude belum tahu parameter sebuah fungsi menu:
@@ -243,6 +257,8 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 | `surpac_docs_search` / `surpac_docs_read` | mencari dan membaca manual Surpac |
 | `surpac_design_pit` | membuat string pit konseptual dan laporan volume, tanpa Surpac |
 | `surpac_design_dump` | membuat string waste dump konseptual, volume, dan kapasitas, tanpa Surpac |
+| `surpac_validate_drillholes` | memeriksa CSV collar, survey, dan assay, tanpa Surpac |
+| `surpac_composite_drillholes` | membuat komposit dengan koordinat XYZ ke `.csv` atau `.str`, tanpa Surpac |
 | `surpac_read_string_file` / `surpac_write_string_file` | membaca dan menulis `.str` tanpa Surpac |
 
 **Tips:** untuk fungsi menu yang parameternya belum diketahui, rekam sekali dengan `MACRO RECORD START` ... `END`, lalu berikan file `.tcl`-nya ke Claude.

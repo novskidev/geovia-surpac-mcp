@@ -334,6 +334,117 @@ def main():
         else:
             raise AssertionError(f"accepted {bad}")
 
+    # drillholes: clean data, one straight inclined hole and one bending along a circle
+    import csv
+    import random
+    ddir = tempfile.mkdtemp()
+    names = {k: os.path.join(ddir, k + ".csv") for k in ("collar", "survey", "assay")}
+
+    def table(name, *rows, sep=","):
+        with open(names[name], "w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh, delimiter=sep).writerows(rows)
+
+    paths = {k + "_path": v for k, v in names.items()}
+    rng = random.Random(3)
+    collar = [["HoleID", "Easting", "Northing", "RL", "EOH"],
+              ["A1", 1000, 5000, 100, 60], ["A2", 1100, 5000, 110, 90]]
+    survey = [["HoleID", "Depth", "Azimuth", "Dip"], ["A1", 0, 90, -60], ["A2", 0, 0, -90], ["A2", 90, 0, -30]]
+    assay = [["HoleID", "From", "To", "SampleID", "Au", "Cu_pct"]]
+    for hole, end in (("A1", 60), ("A2", 90)):
+        at = 0.0
+        while at < end:
+            to = min(end, round(at + rng.choice((0.4, 0.7, 1, 1.5, 2.3)), 1))
+            assay.append([hole, at, to, 1000 + len(assay), round(rng.lognormvariate(0, 0.6), 3),
+                          round(rng.uniform(0, 2), 3)])
+            at = to
+    table("collar", *collar), table("survey", *survey), table("assay", *assay)
+    rep = json.loads(server.surpac_validate_drillholes(**paths))
+    assert rep["valid"] and not rep["notes"], rep
+    # A2 really does bend that much
+    assert [(e["issue"][:12], e["count"]) for e in rep["warnings"]] == [("bend sharper", 1)], rep["warnings"]
+    assert list(rep["grades"]) == ["Au", "Cu_pct"]
+
+    comp_path = os.path.join(ddir, "comp.csv")
+    rep = json.loads(server.surpac_composite_drillholes(comp_path, length=2, **paths))
+    with open(comp_path, encoding="utf-8") as fh:
+        comps = list(csv.DictReader(fh))
+    assert rep["composites"] == len(comps) == 75
+    for c in comps:
+        f, t, mid = float(c["from"]), float(c["to"]), (float(c["from"]) + float(c["to"])) / 2
+        # grade by sampling every 10 cm, the resolution of the intervals
+        got = []
+        for k in range(round((t - f) * 10)):
+            d_ = f + 0.05 + k * 0.1
+            got += [r[4] for r in assay[1:] if r[0] == c["hole_id"] and r[1] < d_ < r[2]]
+        assert abs(float(c["Au"]) - sum(got) / len(got)) < 1e-4, c
+        if c["hole_id"] == "A1":
+            want = 1000 + mid * 0.5, 5000, 100 - mid * math.sin(math.radians(60))
+        else:  # 60 degrees of a circle over 90 m
+            r_, w_ = 90 / math.radians(60), mid / 90 * math.radians(60)
+            want = 1100, 5000 + r_ * (1 - math.cos(w_)), 110 - r_ * math.sin(w_)
+        assert math.dist(want, [float(c[k]) for k in "xyz"]) < 0.002, (c, want)
+    for m in rep["length_weighted_mean"].values():
+        assert m["samples"] == m["composites"] and m["sampled_length_kept_pct"] == 100
+    assert "File exists" in server.surpac_composite_drillholes(comp_path, length=2, **paths)
+    comp_str = os.path.join(ddir, "comp.str")
+    server.surpac_composite_drillholes(comp_str, length=2, **paths)
+    segs = sstr.read_str(comp_str)["segments"]
+    assert [len(s["points"]) for s in segs] == [30, 45]
+    q = segs[0]["points"][0]
+    assert q["desc"] == ["A1", "0.000", "2.000", comps[0]["Au"], comps[0]["Cu_pct"]]
+    assert abs(q["x"] - float(comps[0]["x"])) < 0.001 and abs(q["y"] - float(comps[0]["y"])) < 0.001
+
+    # semicolons, decimal commas, positive dip down, own column names
+    comma = lambda rows: [[str(v).replace(".", ",") if isinstance(v, float) else v for v in r] for r in rows]  # noqa: E731
+    table("survey", ["BH", "m", "Azimuth", "Tilt"], *[[*r[:3], -r[3]] for r in survey[1:]], sep=";")
+    table("assay", *comma(assay), sep=";")
+    opts = dict(columns={"survey": {"hole": "BH", "depth": "m", "dip": "Tilt"}})
+    assert "UPWARDS" in str(json.loads(server.surpac_validate_drillholes(**paths, **opts))["notes"])
+    server.surpac_composite_drillholes(comp_path, length=2, overwrite=True, dip_down_negative=False, **paths, **opts)
+    with open(comp_path, encoding="utf-8") as fh:
+        assert list(csv.DictReader(fh)) == comps
+
+    # grades: detection limits, missing codes, coverage
+    table("collar", collar[0], ["B1", 0, 0, 0, 7])
+    table("survey", survey[0], ["B1", 0, 0, -90])
+    table("assay", ["HoleID", "From", "To", "Au"], ["B1", 0, 1, "<0.02"], ["B1", 1, 2, 1], ["B1", 2, 3, -0.02],
+          ["B1", 3, 4, -999], ["B1", 4, 5, ""], ["B1", 6, 7, 4])
+    for mode, want in (("half", [0.505, 0.01, 4]), ("zero", [0.5, 0, 4]), ("missing", [1, 4])):
+        server.surpac_composite_drillholes(comp_path, length=2, below_detection=mode, overwrite=True, **paths)
+        with open(comp_path, encoding="utf-8") as fh:
+            assert [float(r["Au"]) for r in csv.DictReader(fh)] == want, mode
+    rep = json.loads(server.surpac_composite_drillholes(comp_path, length=2, min_coverage=1, overwrite=True, **paths))
+    assert rep["composites"] == 1 and rep["dropped_short_or_unsampled"] == 3, rep
+
+    # planted errors are all found, and nothing else
+    table("collar", collar[0], *[[h, i * 50, 0, 100, 10] for i, h in enumerate(
+        ("OK", "DUP", "OVER", "GAP", "DEEP", "NOSURV", "NOASSAY", "REV", "TWICE", "DIP", "ST"))], ["DUP", 1, 1, 1, 10])
+    table("survey", survey[0], *[[h, 0, 0, -90] for h in
+                                 ("OK", "DUP", "OVER", "GAP", "DEEP", "NOASSAY", "REV", "TWICE", "ST", "GHOST1")],
+          ["DIP", 0, 0, -95], ["ST", 0, 0, -80])
+    good = lambda h: [[h, 0, 5, 1], [h, 5, 10, 2]]  # noqa: E731
+    table("assay", ["HoleID", "From", "To", "Au"], *good("OK"), *good("DUP"), *good("NOSURV"), *good("DIP"),
+          *good("ST"), ["OVER", 0, 6, 1], ["OVER", 5, 10, 1], ["GAP", 0, 4, 1], ["GAP", 5, 10, 1],
+          ["DEEP", 0, 11, 1], ["REV", 5, 0, 1], ["REV", 0, 10, 1], *good("TWICE"), ["TWICE", 5, 10, 2],
+          ["GHOST2", 0, 1, 1])
+    rep = json.loads(server.surpac_validate_drillholes(**paths))
+    found = {e["issue"]: e["count"] for e in rep["errors"]}
+    assert found == {"duplicate collar": 1, "survey for a hole without collar": 1, "azimuth or dip out of range": 1,
+                     "duplicate survey depth": 1, "hole without usable survey": 2, "assay deeper than the hole": 1,
+                     "interval missing or from not smaller than to": 1, "assay for a hole without collar": 1,
+                     "overlapping intervals": 1, "duplicate interval": 1}, found
+    assert {e["issue"]: e["count"] for e in rep["warnings"]} == {"interval not sampled": 1, "hole without assays": 1}
+    assert not rep["valid"]
+    os.remove(comp_path)
+    try:
+        server.surpac_composite_drillholes(comp_path, length=2, **paths)
+    except ValueError:
+        assert not os.path.exists(comp_path)
+    else:
+        raise AssertionError("composited data with errors")
+    rep = json.loads(server.surpac_composite_drillholes(comp_path, length=2, skip_bad_holes=True, **paths))
+    assert rep["holes_used"] == 2 and "OVER" in rep["holes_skipped"]
+
     # docs
     if docs.docs_root():
         hits = docs.search("SclFunction", section="scl", limit=3)
