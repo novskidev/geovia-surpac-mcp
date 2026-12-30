@@ -34,8 +34,8 @@ Workflow:
    numpy/pandas/geopandas/geolime etc.; it cannot call SCL directly, so exchange data via files.
 5. String files (.str): records are string_no, Y(northing), X(easting), Z, D1... Use the offline
    tools to read/write them, then load them into Surpac.
-6. surpac_design_pit makes conceptual pit strings without ramps. Ask the user for the slope
-   parameters instead of assuming them, and pass on the warnings in its report.
+6. surpac_design_pit makes conceptual pit strings, optionally with one spiral ramp. Ask the user for
+   the slope and ramp parameters instead of assuming them, and pass on the warnings in its report.
 Always tell the user before destructive actions (overwriting/deleting files, closing layers).
 Paths in Tcl: use forward slashes or doubled backslashes.
 """
@@ -255,13 +255,19 @@ def surpac_write_string_file(path: str, segments_json: str, name: str = "claude"
 def surpac_design_pit(output_path: str, bench_height: float, batter_angle: float, berm_width: float,
                       benches: int, base_path: str | None = None, base_string: int | None = None,
                       base_points: list[list[float]] | None = None, base_z: float | None = None,
-                      density: float | None = None, overwrite: bool = False) -> str:
-    """Design a conceptual open pit (no ramp) upwards from its base and write toe/crest strings
+                      density: float | None = None, ramp_width: float | None = None,
+                      ramp_grade_pct: float | None = None, ramp_start: list[float] | None = None,
+                      ramp_clockwise: bool = True, ramp_landing: float | None = None,
+                      overwrite: bool = False) -> str:
+    """Design a conceptual open pit upwards from its base and write toe/crest strings
     to a .str file (no Surpac needed). Returns volume per bench and the overall slope angle.
 
     Base: either base_path (.str with one closed level segment; base_string picks a string number)
     or base_points [[x, y], ...] (x=easting) plus base_z. Units: metres, degrees, density in t/m3.
-    Crests are string 1, toes string 2. Set overwrite only after the user confirms."""
+    Ramp (optional, convex base only): give ramp_width, ramp_grade_pct (10 = 10 %) and ramp_start
+    [x, y], the point on the base where the road leaves the floor. It spirals up along the wall,
+    with a flat ramp_landing per bench (default: ramp width).
+    Crests are string 1, toes 2, ramp inner edge 3, ramp outer edge 4. Set overwrite only after the user confirms."""
     if (base_path is None) == (base_points is None):
         raise ValueError("give either base_path or base_points")
     if base_path is not None:
@@ -275,7 +281,12 @@ def surpac_design_pit(output_path: str, bench_height: float, batter_angle: float
         points, z = base_points, base_z
     if os.path.exists(output_path) and not overwrite:
         return f"File exists: {output_path}. Confirm with the user, then call again with overwrite=true."
-    segments, report = pit.design_pit(points, z, bench_height, batter_angle, berm_width, benches, density)
+    given = [v is not None for v in (ramp_width, ramp_grade_pct, ramp_start)]
+    if any(given) and not all(given) or ramp_landing is not None and not all(given):
+        raise ValueError("a ramp needs ramp_width, ramp_grade_pct and ramp_start")
+    ramp = {"width": ramp_width, "grade_pct": ramp_grade_pct, "start": ramp_start, "clockwise": ramp_clockwise,
+            "landing": ramp_width if ramp_landing is None else ramp_landing} if all(given) else None
+    segments, report = pit.design_pit(points, z, bench_height, batter_angle, berm_width, benches, density, ramp)
     sstr.write_str(output_path, segments, name="pit", purpose="conceptual pit design")
     return json.dumps({"file": output_path, **report}, ensure_ascii=False, indent=1)
 

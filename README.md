@@ -24,7 +24,7 @@ Server [MCP](https://modelcontextprotocol.io) yang menghubungkan Claude dengan *
 - Membuka dan menyimpan file string `.str` dan surface `.dtm`
 - Menghitung luas, panjang, dan extent
 - Menjalankan fungsi menu Surpac: DTM, volume, edit string, dan lainnya
-- Membuat pit konseptual (toe dan crest per bench) beserta volumenya, tanpa ramp
+- Membuat pit konseptual (toe dan crest per bench) beserta volumenya, dengan atau tanpa ramp spiral
 - Menjalankan Python di dalam Surpac
 - Mencari di manual Surpac yang terpasang di komputer Anda
 - Berpindah antar beberapa Surpac yang terbuka
@@ -169,7 +169,11 @@ claude mcp add geovia-surpac --scope user -e PYTHONUTF8=1 -- python "C:\geovia-s
 
 Contoh: *"Buat pit di `C:/data/pit.str` dari poligon dasar `C:/data/base.str`, 5 bench setinggi 10 m, batter 70 derajat, berm 5 m, densitas 2.5"*.
 
-Hasilnya string crest (nomor 1) dan toe (nomor 2), volume per bench, dan sudut lereng overall. Versi ini **belum mencakup** ramp, topografi, pemisahan ore/waste, dan analisis kestabilan lereng. Volume dihitung dengan asumsi permukaan datar di elevasi crest teratas. Parameter lereng harus berasal dari kajian geoteknik dan desain perlu diperiksa mine engineer.
+Hasilnya string crest (nomor 1) dan toe (nomor 2), volume per bench, dan sudut lereng overall.
+
+Untuk menambah ramp, sebutkan lebar, gradien, titik awal di dasar pit, dan arahnya: *"...tambahkan ramp lebar 25 m, gradien 10%, mulai dari X=1000 Y=5000, naik searah jarum jam"*. Tepi dalam ramp menjadi string 3 dan tepi luar string 4. Ada landing datar di setiap bench (default sepanjang lebar ramp). Ramp hanya didukung untuk dasar pit **cembung (convex)**. Gradien diukur di garis tengah, jadi sisi dalam tikungan lebih curam. Radius putar truk, tanggul pengaman, dan drainase tidak diperiksa.
+
+Tool ini **belum mencakup** topografi, pemisahan ore/waste, dan analisis kestabilan lereng. Volume dihitung dengan asumsi permukaan datar di elevasi crest teratas. Parameter lereng harus berasal dari kajian geoteknik dan desain perlu diperiksa mine engineer.
 
 ### Menjalankan fungsi menu lewat macro
 

@@ -138,6 +138,60 @@ def main():
     for crest, toe in zip(polys[1::2], polys[2::2]):
         assert abs(crest.exterior.distance(toe.exterior) - 5) < 0.01
 
+    # ramp: measure the written strings, for both directions and several starts
+    from shapely.geometry import LineString, Point
+    plain = rep["total_volume_m3"]
+    hexagon = [[150 + 90 * math.cos(k * math.pi / 3), 90 * math.sin(k * math.pi / 3)] for k in range(6)]
+    for shape, start, clockwise in ((rect, [1000, 5000], True), (rect, [1000, 5000], False),
+                                    (rect, [1060, 5080], True), (hexagon, [240, 0], False)):
+        rep = json.loads(server.surpac_design_pit(
+            pit_path, base_points=shape, base_z=100, overwrite=True, ramp_width=25, ramp_grade_pct=10,
+            ramp_start=start, ramp_clockwise=clockwise, **args))
+        if shape is rect:
+            assert rep["total_volume_m3"] > plain
+        segs = sstr.read_str(pit_path)["segments"]
+        rings = [Polygon([(q["x"], q["y"]) for q in s["points"]]) for s in segs if s["string"] in (1, 2)]
+        inner, outer = ([(q["x"], q["y"], q["z"]) for q in s["points"]] for s in segs[-2:])
+        assert len(rings) == 10 and [s["string"] for s in segs[-2:]] == [3, 4]
+        assert all(q.is_valid for q in rings)
+        for k in range(5):
+            toe, crest = rings[2 * k], rings[2 * k + 1]
+            assert crest.buffer(0.03).contains(toe.buffer(face)), (start, clockwise, k)
+            if k < 4:
+                assert rings[2 * k + 2].buffer(0.03).contains(crest.buffer(5)), (start, clockwise, k)
+        outer_line, inner_line = LineString([q[:2] for q in outer]), LineString([q[:2] for q in inner])
+        mids = [tuple((u + v) / 2 for u, v in zip(a, b)) for a, b in zip(inner, outer)]
+        assert abs(mids[0][2] - 100) < 1e-6 and abs(mids[-1][2] - 150) < 1e-6
+        for line, other in ((inner, outer_line), (outer, inner_line)):
+            assert min(Point(q[:2]).distance(other) for q in line) > 24.95, (start, clockwise)
+        # grade over 5 m or more, so mm rounding in the file does not matter
+        j = 0
+        for k in range(len(mids)):
+            while math.dist(mids[j + 1][:2], mids[k][:2]) >= 5 and j + 1 < k:
+                j += 1
+            run = sum(math.dist(p[:2], q[:2]) for p, q in zip(mids[j:k], mids[j + 1:k + 1]))
+            assert mids[k][2] - mids[j][2] <= run * 0.1 + 0.02, (start, clockwise, k)
+        for q in inner + outer:
+            k = min(int((q[2] - 100) / 10), 4)
+            # inside the crest of its own bench, on rock that the bench below left standing
+            assert rings[2 * k + 1].buffer(0.03).contains(Point(q[:2]))
+            if k and q[2] - 100 - 10 * k > 0.01:
+                assert rings[2 * k - 1].distance(Point(q[:2])) > 4.9, (start, clockwise, q)
+
+    # vertical walls without berms: laps of the ramp touch each other
+    rep = json.loads(server.surpac_design_pit(
+        pit_path, base_points=rect, base_z=100, overwrite=True, bench_height=10, batter_angle=90, berm_width=0,
+        benches=8, ramp_width=12, ramp_grade_pct=8, ramp_start=[1100, 5080]))
+    assert rep["ramp"]["narrowest_width_m"] >= 11.98, rep["ramp"]
+
+    for bad in (dict(ramp_width=25), dict(ramp_width=25, ramp_grade_pct=10, ramp_start=[0, 0])):
+        try:  # incomplete ramp, then a ramp on the concave base
+            server.surpac_design_pit(pit_path, base_path=base_path, overwrite=True, **{**args, **bad})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted {bad}")
+
     for bad in (dict(batter_angle=0), dict(bench_height=-1), dict(benches=0), dict(berm_width=float("nan"))):
         try:
             server.surpac_design_pit(pit_path, base_path=base_path, overwrite=True, **{**args, **bad})
