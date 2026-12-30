@@ -28,6 +28,7 @@ An [MCP](https://modelcontextprotocol.io) server that connects Claude to **GEOVI
 - Create a conceptual waste dump with volume and capacity
 - Validate drillhole data (CSV) and make composites
 - Compute statistics and variograms per domain, with a proposed model
+- Estimate block grades by ordinary kriging, with validation
 - Run Python inside Surpac
 - Search the Surpac reference manual installed on your machine
 - Switch between several running Surpac instances
@@ -213,6 +214,18 @@ Example: *"Show Au statistics per domain from `C:/data/composites.csv`"*, then *
 
 The model comes from an automatic fit and **must be approved by a geologist or geostatistician** before estimation. It has one spherical structure, with the same nugget and sill in all directions. Statistics are not declustered.
 
+### Block grade estimation
+
+Example: *"Estimate Au in domain ORE from `C:/data/composites.csv` to `C:/data/blocks.csv`, blocks 12.5 x 12.5 x 4 m, nugget 0.25, partial sill 0.75, ranges 100/60/20 m, major azimuth 90 dip 0, semi azimuth 0 dip 0, boundary `C:/data/limit.str`, swath plot in `C:/data/swath.svg`"*.
+
+- **Method:** ordinary block kriging. Inverse distance and nearest neighbour use the same samples as a check.
+- **The variogram model** must be approved by you first. Major and semi directions must be perpendicular.
+- **Validation in the report:** mean against nearest neighbour, slope of regression, cross-validation (each composite estimated without its own hole) and a swath plot.
+- **Limits:** closed plan strings (`.str`) and minimum and maximum elevation. 3D solids are not supported yet.
+- **Output:** one row per block centre with grades, kriging variance, slope, number of samples and holes, and search pass.
+
+Blocks are not rotated and there are no sub-blocks. The result is **not a classified resource** and no tonnage is calculated. Classification and reporting (KCMI, JORC) need a Competent Person.
+
 ### Running menu functions from a macro
 
 When Claude does not know a menu function's parameters:
@@ -275,6 +288,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 | `surpac_validate_drillholes` | checks collar, survey and assay CSV files, without Surpac |
 | `surpac_composite_drillholes` | writes composites with XYZ to `.csv` or `.str`, without Surpac |
 | `surpac_variogram` | statistics, top-cut candidates, variograms and a proposed model from composite CSV, without Surpac |
+| `surpac_estimate_blocks` | block grades (kriging, inverse distance, nearest neighbour) with validation, without Surpac |
 | `surpac_read_string_file` / `surpac_write_string_file` | reads and writes `.str` without Surpac |
 
 **Tip:** for a menu function with unknown parameters, record it once with `MACRO RECORD START` ... `END` and give Claude the `.tcl` file.

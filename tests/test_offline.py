@@ -577,6 +577,72 @@ def main():
         else:
             raise AssertionError(f"accepted {kw}")
 
+    # block kriging against a plain solution, in a rotated and dipping ellipsoid
+    import surpac_estimate as est
+    major, semi = [30, -20], [120, 0]
+    ax1, ax2 = vec(*major), vec(*semi)
+    ax3 = np.cross(ax1, ax2)
+    nug, sil, rg = 0.2, 0.9, [70, 40, 15]
+    ns = np.random.default_rng(11)
+    P = np.column_stack([ns.uniform(0, 60, 40), ns.uniform(0, 60, 40), ns.uniform(-20, 0, 40)])
+    V = ns.lognormal(size=40)
+
+    def cov(p, q):
+        delta = np.subtract(p, q)
+        r = min(1, math.sqrt(sum((float(np.dot(delta, a)) / g) ** 2 for a, g in zip((ax1, ax2, ax3), rg))))
+        return sil * (1 - 1.5 * r + 0.5 * r ** 3)
+
+    disc = [(x, y, z) for x in (-2.5, 2.5) for y in (-2.5, 2.5) for z in (-1, 1)]
+    blocks, _, _, _ = est.estimate({"xyz": P, "value": V, "hole": np.arange(40)}, est.Model(nug, sil, rg, major, semi),
+                                   [10, 10, 4], [1.0], 3, 8, 8, [2, 2, 2], 2)
+    assert len(blocks["ok"]) > 100
+    for i in range(0, len(blocks["ok"]), 17):
+        c = blocks["xyz"][i]
+        near = sorted((1.5 if cov(c, p) <= 0 else -cov(c, p), k) for k, p in enumerate(P))
+        ks = [k for v, k in near if v < 0][:8]
+        A = np.array([[cov(P[a], P[b]) + nug * (a == b) for b in ks] + [1] for a in ks] + [[1] * len(ks) + [0]])
+        rhs = [np.mean([cov(P[a], c + np.array(o)) for o in disc]) for a in ks] + [1]
+        w = np.linalg.solve(A, rhs)
+        assert blocks["samples"][i] == len(ks)
+        assert abs(blocks["ok"][i] - max(0, w[:-1] @ V[ks])) < 1e-6
+        own = np.mean([[cov(a, b) for a in disc] for b in disc])
+        assert abs(blocks["variance"][i] - (own - w @ rhs)) < 1e-6
+        dv = np.array([[cov(P[a], P[b]) + nug * (a == b) for b in ks] for a in ks])
+        assert abs(blocks["slope"][i] - (w[:-1] @ rhs[:-1]) / (w[:-1] @ dv @ w[:-1])) < 1e-5
+        assert blocks["nn"][i] == V[ks[0]]
+
+    # equal grades stay equal; samples per hole are limited; limits and domains are respected
+    epath, bpath = os.path.join(ddir, "blocks.csv"), os.path.join(ddir, "limit.str")
+    cpath = os.path.join(ddir, "est.csv")
+    with open(cpath, "w", encoding="utf-8", newline="") as fh:
+        csv.writer(fh).writerows([["hole_id", "x", "y", "z", "domain", "Au"],
+                                  *[[f"H{i}{j}", i * 25, j * 25, -k * 2 - 1, d, g] for i in range(4) for j in range(4)
+                                    for k in range(20) for d, g in [("ORE", 3) if k < 10 else ("WASTE", 0.1)]]])
+    sstr.write_str(bpath, [{"string": 1, "points": [{"x": x, "y": y, "z": 0} for x, y in
+                                                   ((0, 0), (50, 0), (50, 75), (0, 75), (0, 0))]}])
+    eargs = dict(composites_path=cpath, grade="Au", block_size=[12.5, 12.5, 4], nugget=0.2, partial_sill=0.8,
+                 ranges=[60, 60, 20], major_direction=[90, 0], semi_direction=[0, 0], domain="ORE")
+    rep = json.loads(server.surpac_estimate_blocks(epath, boundary_path=bpath, z_min=-12, plot_path=plot,
+                                                   overwrite=True, **eargs))
+    xml.dom.minidom.parse(plot)
+    with open(epath, encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == rep["blocks_estimated"] == 4 * 6 * 3, rep
+    for r in rows:
+        assert abs(float(r["Au_ok"]) - 3) < 1e-4 and float(r["Au_idw"]) == float(r["Au_nn"]) == 3, r
+        assert 0 < float(r["x"]) < 50 and float(r["z"]) >= -12 and r["domain"] == "ORE"
+        assert int(r["samples"]) <= 4 * int(r["holes"])
+    assert "File exists" in server.surpac_estimate_blocks(epath, **eargs)
+    for kw in (dict(domain=None), dict(semi_direction=[60, 0]), dict(ranges=[60, 0, 20]), dict(block_size=[0, 5, 5]),
+               dict(block_size=[0.1, 0.1, 0.1]), dict(min_samples=20), dict(search_passes=[0.01]),
+               dict(origin=[0, 0, 0]), dict(top_cut=-1)):
+        try:
+            server.surpac_estimate_blocks(epath, overwrite=True, **{**eargs, **kw})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted {kw}")
+
     # docs
     if docs.docs_root():
         hits = docs.search("SclFunction", section="scl", limit=3)

@@ -28,6 +28,7 @@ Server [MCP](https://modelcontextprotocol.io) yang menghubungkan Claude dengan *
 - Membuat waste dump konseptual beserta volume dan kapasitasnya
 - Memvalidasi data bor (CSV) dan membuat komposit
 - Menghitung statistik dan variogram per domain, dengan usulan model
+- Mengestimasi kadar blok dengan Ordinary Kriging beserta validasinya
 - Menjalankan Python di dalam Surpac
 - Mencari di manual Surpac yang terpasang di komputer Anda
 - Berpindah antar beberapa Surpac yang terbuka
@@ -213,6 +214,18 @@ Contoh: *"Tampilkan statistik Au per domain dari `C:/data/komposit.csv`"*, lalu 
 
 Model ini hasil fitting otomatis dan **harus disetujui geologis atau ahli geostatistik** sebelum dipakai untuk estimasi. Hanya satu struktur spherical, dengan nugget dan sill yang sama di semua arah. Statistik tidak di-decluster.
 
+### Estimasi kadar blok
+
+Contoh: *"Estimasi Au domain ORE dari `C:/data/komposit.csv` ke `C:/data/blok.csv`, blok 12,5 x 12,5 x 4 m, nugget 0,25, partial sill 0,75, range 100/60/20 m, arah major azimuth 90 dip 0, semi azimuth 0 dip 0, batas `C:/data/batas.str`, simpan swath plot di `C:/data/swath.svg`"*.
+
+- **Metode:** Ordinary Kriging blok. IDW dan nearest neighbour dihitung dari sampel yang sama sebagai pembanding.
+- **Model variogram** harus sudah Anda setujui. Arah major dan semi harus tegak lurus.
+- **Validasi di laporan:** selisih rata-rata terhadap nearest neighbour, slope of regression, cross-validation (tiap komposit diestimasi tanpa lubangnya sendiri), dan swath plot.
+- **Batas:** string tertutup di denah (`.str`) serta elevasi minimum dan maksimum. Solid 3D belum didukung.
+- **Output:** satu baris per titik tengah blok, dengan kadar, varians kriging, slope, jumlah sampel dan lubang, serta pass pencarian.
+
+Blok tidak dirotasi dan tidak ada sub-block. Hasilnya **bukan resource yang terklasifikasi**, dan tonase tidak dihitung. Klasifikasi dan pelaporan (KCMI, JORC) memerlukan Competent Person.
+
 ### Menjalankan fungsi menu lewat macro
 
 Jika Claude belum tahu parameter sebuah fungsi menu:
@@ -275,6 +288,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 | `surpac_validate_drillholes` | memeriksa CSV collar, survey, dan assay, tanpa Surpac |
 | `surpac_composite_drillholes` | membuat komposit dengan koordinat XYZ ke `.csv` atau `.str`, tanpa Surpac |
 | `surpac_variogram` | statistik, kandidat top-cut, variogram, dan usulan model dari CSV komposit, tanpa Surpac |
+| `surpac_estimate_blocks` | estimasi kadar blok (kriging, IDW, nearest neighbour) dan validasinya, tanpa Surpac |
 | `surpac_read_string_file` / `surpac_write_string_file` | membaca dan menulis `.str` tanpa Surpac |
 
 **Tips:** untuk fungsi menu yang parameternya belum diketahui, rekam sekali dengan `MACRO RECORD START` ... `END`, lalu berikan file `.tcl`-nya ke Claude.

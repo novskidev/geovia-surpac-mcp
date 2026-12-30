@@ -285,6 +285,20 @@ def svg(series: list[dict], model: dict | None, variance: float, title: str) -> 
     return "\n".join(out + ["</svg>\n"])
 
 
+def pick_domain(db: dict, domain: str | None) -> np.ndarray:
+    """Mask of the composites in the domain. Refuses to mix domains."""
+    if db["domain"] is None:
+        if domain is not None:
+            raise ValueError("the file has no domain column")
+        return np.ones(len(db["value"]), dtype=bool)
+    names = sorted(set(db["domain"].tolist()))
+    if domain is None and len(names) == 1:
+        return np.ones(len(db["value"]), dtype=bool)
+    if domain not in names:
+        raise ValueError(f"choose one domain; the file has {names}")
+    return db["domain"] == domain
+
+
 def run(path: str, grade: str, domain: str | None = None, top_cut: float | None = None,
         columns: dict | None = None, **options) -> tuple[dict, str | None]:
     """Returns (report, svg or None)."""
@@ -292,19 +306,13 @@ def run(path: str, grade: str, domain: str | None = None, top_cut: float | None 
     if top_cut is not None and not (math.isfinite(top_cut) and top_cut > 0):
         raise ValueError("top_cut must be > 0")
     head = {"grade": grade, "columns_used": db["columns"], "composites_without_grade": db["blank"]}
-    pick = np.ones(len(db["value"]), dtype=bool)
     if db["domain"] is not None:
         names = sorted(set(db["domain"].tolist()))
         if domain is None and len(names) > 1:
             return {**head, "domains": {n: {"statistics": statistics(v), "top_cuts": top_cuts(v)}
                                         for n in names for v in [db["value"][db["domain"] == n]]},
                     "next": "No variogram yet: domains must not be mixed. Call again with one domain."}, None
-        if domain is not None:
-            if domain not in names:
-                raise ValueError(f"no domain {domain!r}; the file has {names}")
-            pick = db["domain"] == domain
-    elif domain is not None:
-        raise ValueError("the file has no domain column")
+    pick = pick_domain(db, domain)
     raw = db["value"][pick]
     value = raw if top_cut is None else np.minimum(raw, top_cut)
     series, model, warnings = analyse(db["xyz"][pick], value, db["hole"][pick], **options)

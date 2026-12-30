@@ -11,12 +11,14 @@ import os
 import tempfile
 import uuid
 
+import numpy as np
 from mcp.server.mcpserver import MCPServer
 
 import surpac_bridge as sb
 import surpac_docs as docs
 import surpac_drill as drill
 import surpac_dump as dump
+import surpac_estimate as est
 import surpac_pit as pit
 import surpac_str as sstr
 import surpac_topo as topos
@@ -46,6 +48,8 @@ Workflow:
    sign and the handling of values below detection with the user, and ask for geological domains. Never hide skipped holes.
 9. surpac_variogram proposes a model per domain. Show the plot, never present the model as final,
    and get the user's approval of top-cut and model before using them.
+10. surpac_estimate_blocks needs a variogram model the user has approved; ask for block size and
+   search settings too. Report its validation and warnings. It is not a classified resource.
 Always tell the user before destructive actions (overwriting/deleting files, closing layers).
 Paths in Tcl: use forward slashes or doubled backslashes.
 """
@@ -421,6 +425,65 @@ def surpac_variogram(composites_path: str, grade: str, domain: str | None = None
             f.write(plot)
         report = {"plot": plot_path, **report}
     return json.dumps(report, ensure_ascii=False, indent=1)
+
+
+@mcp.tool()
+def surpac_estimate_blocks(output_path: str, composites_path: str, grade: str, block_size: list[float],
+                           nugget: float, partial_sill: float, ranges: list[float],
+                           major_direction: list[float], semi_direction: list[float],
+                           domain: str | None = None, top_cut: float | None = None,
+                           search_passes: list[float] | None = None, min_samples: int = 6, max_samples: int = 16,
+                           max_per_hole: int = 4, discretisation: list[int] | None = None, idw_power: float = 2,
+                           origin: list[float] | None = None, counts: list[int] | None = None,
+                           boundary_path: str | None = None, z_min: float | None = None,
+                           z_max: float | None = None, columns: dict[str, str] | None = None,
+                           plot_path: str | None = None, overwrite: bool = False) -> str:
+    """Estimate block grades by ordinary block kriging, with inverse distance and nearest neighbour as
+    checks, from a composite CSV (no Surpac needed). Writes one CSV row per block centre.
+
+    Model (approved by the user, see surpac_variogram): nugget, partial_sill (without the nugget),
+    spherical ranges [major, semi, minor] in metres, major_direction and semi_direction as
+    [azimuth, dip] (dip negative downwards), perpendicular to each other; minor is normal to both.
+    block_size [x, y, z]. Blocks are not rotated. Grid: origin (lower south-west corner) and counts, or
+    by default the box around the composites; limit it with boundary_path (.str with closed plan
+    strings), z_min and z_max. One domain per run. search_passes: factors of the ranges, default [1].
+    discretisation: default [4, 4, 2]. plot_path: .svg swath plot.
+    Returns global bias, slope of regression and cross-validation. No tonnage or classification.
+    Set overwrite only after the user confirms."""
+    if not output_path.lower().endswith(".csv") or plot_path and not plot_path.lower().endswith(".svg"):
+        raise ValueError("output_path must end with .csv and plot_path with .svg")
+    for path in filter(None, (output_path, plot_path)):
+        exists = _check_output(path, overwrite, composites_path, boundary_path)
+        if exists:
+            return exists
+    if top_cut is not None and not top_cut > 0:
+        raise ValueError("top_cut must be > 0")
+    db = vario.load(composites_path, grade, columns)
+    pick = vario.pick_domain(db, domain)
+    data = {k: db[k][pick] for k in ("xyz", "value", "hole")}
+    if top_cut is not None:
+        data["value"] = np.minimum(data["value"], top_cut)
+    model = est.Model(nugget, partial_sill, ranges, major_direction, semi_direction)
+    boundary = est.boundary_from_segments(sstr.read_str(boundary_path)["segments"]) if boundary_path else None
+    blocks, report, swaths, warnings = est.estimate(
+        data, model, block_size, search_passes or [1.0], min_samples, max_samples, max_per_hole,
+        discretisation or [4, 4, 2], idw_power, origin, counts, boundary, z_min, z_max)
+    if db["domain"] is None:
+        warnings.append("No domain column: the estimate may mix geological domains.")
+    csv_bytes = est.to_csv(blocks, block_size, grade, domain)
+    with open(output_path, "wb") as f:
+        f.write(csv_bytes)
+    if plot_path:
+        with open(plot_path, "w", encoding="utf-8") as f:
+            f.write(est.swath_svg(swaths, f"Swath plot of {grade}" + (f", {domain}" if domain else "")))
+    warnings.append("Not a classified resource: classification and reporting (KCMI, JORC) need a Competent Person.")
+    settings = {"grade": grade, "domain": domain, "top_cut": top_cut, "composites": len(data["value"]),
+                "nugget": nugget, "partial_sill": partial_sill, "ranges": ranges,
+                "major_direction": major_direction, "semi_direction": semi_direction,
+                "samples_min_max_per_hole": [min_samples, max_samples, max_per_hole]}
+    return json.dumps(vario._round({"file": output_path, **({"plot": plot_path} if plot_path else {}),
+                                    "settings": settings, **report, "warnings": warnings}),
+                      ensure_ascii=False, indent=1)
 
 
 # --------------------------------------------------------------------------- helpers
