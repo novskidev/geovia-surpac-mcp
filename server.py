@@ -20,6 +20,7 @@ import surpac_dump as dump
 import surpac_pit as pit
 import surpac_str as sstr
 import surpac_topo as topos
+import surpac_vario as vario
 
 INSTRUCTIONS = """
 You control a running GEOVIA Surpac through its Remote Control socket.
@@ -43,6 +44,8 @@ Workflow:
    for face angle, berm and swell instead of assuming them.
 8. Drillholes: run surpac_validate_drillholes before surpac_composite_drillholes. Confirm the dip
    sign and the handling of values below detection with the user, and ask for geological domains. Never hide skipped holes.
+9. surpac_variogram proposes a model per domain. Show the plot, never present the model as final,
+   and get the user's approval of top-cut and model before using them.
 Always tell the user before destructive actions (overwriting/deleting files, closing layers).
 Paths in Tcl: use forward slashes or doubled backslashes.
 """
@@ -385,6 +388,39 @@ def surpac_composite_drillholes(output_path: str, collar_path: str, assay_path: 
         with open(output_path, "wb") as f:
             f.write(data)
     return json.dumps({"file": output_path, **report}, ensure_ascii=False, indent=1)
+
+
+# --------------------------------------------------------------------------- geostatistics
+
+@mcp.tool()
+def surpac_variogram(composites_path: str, grade: str, domain: str | None = None,
+                     directions: list[list[float]] | None = None, lag: float | None = None,
+                     lags: int | None = None, angle_tolerance: float = 22.5, bandwidth: float | None = None,
+                     top_cut: float | None = None, columns: dict[str, str] | None = None,
+                     plot_path: str | None = None, overwrite: bool = False) -> str:
+    """Grade statistics, top-cut candidates, experimental variograms (downhole, omnidirectional and by
+    direction) and a proposed spherical model, from a composite CSV (no Surpac needed).
+
+    composites_path: output of surpac_composite_drillholes, or a CSV with hole, x, y, z, grade and
+    optionally domain (map other names with columns, e.g. {"x": "E"}). With several domains and no
+    domain given, only the statistics per domain are returned.
+    directions: [[azimuth, dip], ...], dip negative downwards; default is a horizontal fan and vertical.
+    Best use: first the default, then the directions that follow the geology. lag in metres
+    (default: hole spacing). top_cut caps grades first. plot_path: .svg to write for review.
+    Set overwrite only after the user confirms."""
+    if plot_path:
+        if not plot_path.lower().endswith(".svg"):
+            raise ValueError("plot_path must end with .svg")
+        exists = _check_output(plot_path, overwrite, composites_path)
+        if exists:
+            return exists
+    report, plot = vario.run(composites_path, grade, domain, top_cut, columns, directions=directions, lag=lag,
+                             lags=lags, angle_tolerance=angle_tolerance, bandwidth=bandwidth)
+    if plot_path and plot:
+        with open(plot_path, "w", encoding="utf-8") as f:
+            f.write(plot)
+        report = {"plot": plot_path, **report}
+    return json.dumps(report, ensure_ascii=False, indent=1)
 
 
 # --------------------------------------------------------------------------- helpers

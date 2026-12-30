@@ -27,6 +27,7 @@ Server [MCP](https://modelcontextprotocol.io) yang menghubungkan Claude dengan *
 - Membuat pit konseptual (toe dan crest per bench) beserta volumenya, dengan atau tanpa ramp spiral dan topografi
 - Membuat waste dump konseptual beserta volume dan kapasitasnya
 - Memvalidasi data bor (CSV) dan membuat komposit
+- Menghitung statistik dan variogram per domain, dengan usulan model
 - Menjalankan Python di dalam Surpac
 - Mencari di manual Surpac yang terpasang di komputer Anda
 - Berpindah antar beberapa Surpac yang terbuka
@@ -200,6 +201,18 @@ Contoh: *"Validasi data bor `C:/data/collar.csv`, `C:/data/survey.csv`, `C:/data
 
 Tidak ada top-cut maupun pembobotan densitas. Azimuth dianggap terhadap utara grid.
 
+### Statistik, top-cut, dan variogram
+
+Contoh: *"Tampilkan statistik Au per domain dari `C:/data/komposit.csv`"*, lalu *"Buat variogram Au untuk domain ORE, arah azimuth 90 dan 0, simpan grafiknya di `C:/data/vario.svg`"*.
+
+1. Tanpa menyebut domain, hasilnya statistik dan kandidat top-cut per domain.
+2. Dengan satu domain, hasilnya variogram downhole, omnidirectional, dan per arah, plus **usulan** model spherical (nugget, sill, range per arah).
+3. Mulai dengan arah default, lalu ulangi dengan arah yang mengikuti geologi (strike, dip, tegak lurus).
+4. Jika range antar arah jauh berbeda, ulangi dengan toleransi sudut 5 sampai 10 derajat. Toleransi default 22,5 derajat cenderung membuat range terpanjang terbaca terlalu pendek (sekitar 25% di uji simulasi).
+5. Buka file `.svg` di browser untuk memeriksa kecocokan model. Titik kosong berarti pasangan datanya kurang dari 30.
+
+Model ini hasil fitting otomatis dan **harus disetujui geologis atau ahli geostatistik** sebelum dipakai untuk estimasi. Hanya satu struktur spherical, dengan nugget dan sill yang sama di semua arah. Statistik tidak di-decluster.
+
 ### Menjalankan fungsi menu lewat macro
 
 Jika Claude belum tahu parameter sebuah fungsi menu:
@@ -261,6 +274,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 | `surpac_design_dump` | membuat string waste dump konseptual, volume, dan kapasitas, tanpa Surpac |
 | `surpac_validate_drillholes` | memeriksa CSV collar, survey, dan assay, tanpa Surpac |
 | `surpac_composite_drillholes` | membuat komposit dengan koordinat XYZ ke `.csv` atau `.str`, tanpa Surpac |
+| `surpac_variogram` | statistik, kandidat top-cut, variogram, dan usulan model dari CSV komposit, tanpa Surpac |
 | `surpac_read_string_file` / `surpac_write_string_file` | membaca dan menulis `.str` tanpa Surpac |
 
 **Tips:** untuk fungsi menu yang parameternya belum diketahui, rekam sekali dengan `MACRO RECORD START` ... `END`, lalu berikan file `.tcl`-nya ke Claude.

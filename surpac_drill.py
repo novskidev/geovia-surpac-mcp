@@ -31,6 +31,7 @@ _FIELDS = {  # (required, optional)
     "survey": (("hole", "depth", "azimuth", "dip"), ()),
     "assay": (("hole", "from", "to"), ("domain",)),
     "geology": (("hole", "from", "to", "domain"), ()),
+    "composites": (("hole", "x", "y", "z"), ("domain",)),
 }
 _NOT_GRADES = {"sample", "sampleid", "sampleno", "samplenumber", "length", "interval", "width", "recovery"}
 _BLANK = {"", "-", "na", "n/a", "nan", "null", "none", "ns", "nr"}
@@ -185,8 +186,9 @@ def load(collar_path: str, survey_path: str | None, assay_path: str, columns: di
          geology_path: str | None = None) -> dict:
     """Read and check the tables. Domains come from the geology file or, if mapped, an assay column."""
     columns = columns or {}
-    if set(columns) - set(_FIELDS):
-        raise ValueError(f"columns must be grouped under {list(_FIELDS)}")
+    tables = [t for t in _FIELDS if t != "composites"]
+    if set(columns) - set(tables):
+        raise ValueError(f"columns must be grouped under {tables}")
     if geology_path and "domain" in (columns.get("assay") or {}):
         raise ValueError("take the domain from the geology file or from the assay file, not both")
     issues = _Issues()

@@ -500,6 +500,83 @@ def main():
         "geology for a hole without collar"}, rep["errors"]
     assert "domain written in several ways, kept as separate domains" in {e["issue"] for e in rep["warnings"]}
 
+    # variogram: experimental values against a plain double loop
+    import surpac_vario as vario
+    vpath = os.path.join(ddir, "vario.csv")
+    spots = [(i * 10 + rng.uniform(-3, 3), rng.uniform(-20, 20)) for i in range(12)]
+    pts = [[f"H{i}", *spots[i], -k * 2.0, round(rng.lognormvariate(0, 0.5), 3)]
+           for i in range(12) for k in range(10)]
+    with open(vpath, "w", encoding="utf-8", newline="") as fh:
+        csv.writer(fh).writerows([["hole_id", "x", "y", "z", "Au"], *pts])
+    plot = os.path.join(ddir, "v.svg")
+    rep = json.loads(server.surpac_variogram(vpath, "Au", directions=[[90, 0], [30, -40]], lag=12, lags=5,
+                                             bandwidth=15, plot_path=plot))
+    vec = lambda az, dip: (math.cos(math.radians(dip)) * math.sin(math.radians(az)),  # noqa: E731
+                           math.cos(math.radians(dip)) * math.cos(math.radians(az)), math.sin(math.radians(dip)))
+    for name, lag_, n_lags, unit in (("downhole", 2, None, None), ("omnidirectional", 12, 5, None),
+                                     ("azimuth 90 dip 0", 12, 5, vec(90, 0)), ("azimuth 30 dip -40", 12, 5, vec(30, -40))):
+        bins = {}
+        for i, p in enumerate(pts):
+            for q in pts[i + 1:]:
+                delta = [p[k] - q[k] for k in (1, 2, 3)]
+                dist = math.hypot(*delta)
+                if name == "downhole" and p[0] != q[0]:
+                    continue
+                if unit:
+                    along = abs(sum(u * v for u, v in zip(unit, delta)))
+                    if along < dist * math.cos(math.radians(22.5)) or dist ** 2 - along ** 2 > 225:
+                        continue
+                bins.setdefault(round(dist / lag_), []).append((dist, (p[4] - q[4]) ** 2 / 2))
+        got = rep["experimental"][name]["points"]
+        want = [bins[k] for k in sorted(bins) if n_lags is None or k <= n_lags]
+        want = want[:len(got)] if n_lags is None else want
+        assert len(got) >= 3 and [p["pairs"] for p in got] == [len(b) for b in want], (name, got)
+        for p, b in zip(got, want):
+            assert abs(p["gamma"] / (sum(v[1] for v in b) / len(b)) - 1) < 1e-4, (name, p)
+            assert abs(p["distance"] / (sum(v[0] for v in b) / len(b)) - 1) < 1e-4, (name, p)
+    import xml.dom.minidom
+    xml.dom.minidom.parse(plot)
+    assert "File exists" in server.surpac_variogram(vpath, "Au", plot_path=plot)
+
+    # the fit recovers a model from its own values
+    exact = [{"name": n, "points": [{"distance": h, "gamma": 0.6 + 1.4 * float(vario.spherical(h, a)), "pairs": 100}
+                                    for h in np.arange(1, 16) * s]} for n, s, a in (("d", 2, 18), ("e", 10, 80), ("n", 10, 45))]
+    m = vario.fit(exact, 2.0)
+    assert abs(m["nugget"] - 0.6) < 0.06 and abs(m["total_sill"] - 2) < 0.05, m
+    assert all(abs(m["ranges_m"][n] / a - 1) < 0.06 for n, a in (("d", 18), ("e", 80), ("n", 45))), m
+    assert not m["unreliable"]
+
+    # simulated grades, ranges 100 (east), 60 (north), 20 (down): a narrow tolerance finds them
+    grid = np.array([(i * 25, j * 25, k * -2.0) for i in range(9) for j in range(7) for k in range(12)])
+    cov = np.array([0.8 * (1 - vario.spherical(np.sqrt((((grid - q) / (100, 60, 20)) ** 2).sum(axis=1)), 1)) for q in grid])
+    chol = np.linalg.cholesky(cov + 0.2 * np.eye(len(grid)))
+    gen, found = np.random.default_rng(5), []
+    for _ in range(9):
+        _, m, notes = vario.analyse(grid, 5 + chol @ gen.standard_normal(len(grid)), np.repeat(np.arange(63), 12),
+                                    [[90, 0], [0, 0]], angle_tolerance=5)
+        assert not any("tolerance mixes" in w for w in notes)
+        found.append([m["ranges_m"]["azimuth 90 dip 0"], m["ranges_m"]["azimuth 0 dip 0"]])
+    east, north = np.median(found, axis=0)
+    assert 80 < east < 125 and 48 < north < 75, (east, north)
+
+    # several domains: statistics only, until one is chosen; capping
+    with open(vpath, "w", encoding="utf-8", newline="") as fh:
+        csv.writer(fh).writerows([["hole_id", "x", "y", "z", "domain", "Au"],
+                                  *[[*p[:4], "ORE" if p[3] > -9 else "WASTE", p[4]] for p in pts]])
+    rep = json.loads(server.surpac_variogram(vpath, "Au"))
+    assert set(rep["domains"]) == {"ORE", "WASTE"} and "proposed_model" not in rep
+    rep = json.loads(server.surpac_variogram(vpath, "Au", domain="ORE", top_cut=1.0))
+    ore = [p[4] for p in pts if p[3] > -9]
+    assert rep["statistics"]["count"] == len(ore) == 60 and abs(rep["statistics"]["mean"] - sum(ore) / 60) < 1e-4
+    assert rep["top_cut_applied"]["composites_cut"] == sum(v > 1 for v in ore)
+    for kw in (dict(domain="X"), dict(domain="ORE", lag=-1), dict(domain="ORE", directions=[[0, 95]]), dict(domain="ORE", top_cut=0)):
+        try:
+            server.surpac_variogram(vpath, "Au", **kw)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted {kw}")
+
     # docs
     if docs.docs_root():
         hits = docs.search("SclFunction", section="scl", limit=3)

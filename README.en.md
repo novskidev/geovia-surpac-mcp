@@ -27,6 +27,7 @@ An [MCP](https://modelcontextprotocol.io) server that connects Claude to **GEOVI
 - Create a conceptual pit (toes and crests per bench) with volumes, with or without a spiral ramp and topography
 - Create a conceptual waste dump with volume and capacity
 - Validate drillhole data (CSV) and make composites
+- Compute statistics and variograms per domain, with a proposed model
 - Run Python inside Surpac
 - Search the Surpac reference manual installed on your machine
 - Switch between several running Surpac instances
@@ -200,6 +201,18 @@ Example: *"Validate the drillholes in `C:/data/collar.csv`, `C:/data/survey.csv`
 
 No top-cut or density weighting is applied. Azimuths are taken as grid north.
 
+### Statistics, top-cuts and variograms
+
+Example: *"Show Au statistics per domain from `C:/data/composites.csv`"*, then *"Make an Au variogram for domain ORE in azimuths 90 and 0 and save the plot in `C:/data/vario.svg`"*.
+
+1. Without a domain you get statistics and top-cut candidates per domain.
+2. With one domain you get downhole, omnidirectional and directional variograms plus a **proposed** spherical model (nugget, sill, range per direction).
+3. Start with the default directions, then repeat with directions that follow the geology (strike, dip, normal).
+4. If ranges differ a lot by direction, repeat with an angle tolerance of 5 to 10 degrees. The default of 22.5 tends to understate the longest range (by about 25% in simulation tests).
+5. Open the `.svg` in a browser to check the fit. Hollow points have fewer than 30 pairs.
+
+The model comes from an automatic fit and **must be approved by a geologist or geostatistician** before estimation. It has one spherical structure, with the same nugget and sill in all directions. Statistics are not declustered.
+
 ### Running menu functions from a macro
 
 When Claude does not know a menu function's parameters:
@@ -261,6 +274,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 | `surpac_design_dump` | creates conceptual waste dump strings, volume and capacity, without Surpac |
 | `surpac_validate_drillholes` | checks collar, survey and assay CSV files, without Surpac |
 | `surpac_composite_drillholes` | writes composites with XYZ to `.csv` or `.str`, without Surpac |
+| `surpac_variogram` | statistics, top-cut candidates, variograms and a proposed model from composite CSV, without Surpac |
 | `surpac_read_string_file` / `surpac_write_string_file` | reads and writes `.str` without Surpac |
 
 **Tip:** for a menu function with unknown parameters, record it once with `MACRO RECORD START` ... `END` and give Claude the `.tcl` file.
