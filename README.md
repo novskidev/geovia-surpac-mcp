@@ -25,6 +25,7 @@ Server [MCP](https://modelcontextprotocol.io) yang menghubungkan Claude dengan *
 - Menghitung luas, panjang, dan extent
 - Menjalankan fungsi menu Surpac: DTM, volume, edit string, dan lainnya
 - Membuat pit konseptual (toe dan crest per bench) beserta volumenya, dengan atau tanpa ramp spiral dan topografi
+- Membuat waste dump konseptual beserta volume dan kapasitasnya
 - Menjalankan Python di dalam Surpac
 - Mencari di manual Surpac yang terpasang di komputer Anda
 - Berpindah antar beberapa Surpac yang terbuka
@@ -171,11 +172,17 @@ Contoh: *"Buat pit di `C:/data/pit.str` dari poligon dasar `C:/data/base.str`, 5
 
 Hasilnya string crest (nomor 1) dan toe (nomor 2), volume per bench, dan sudut lereng overall.
 
-Untuk menambah ramp, sebutkan lebar, gradien, titik awal di dasar pit, dan arahnya: *"...tambahkan ramp lebar 25 m, gradien 10%, mulai dari X=1000 Y=5000, naik searah jarum jam"*. Tepi dalam ramp menjadi string 3 dan tepi luar string 4. Ada landing datar di setiap bench (default sepanjang lebar ramp). Ramp hanya didukung untuk dasar pit **cembung (convex)**. Gradien diukur di garis tengah, jadi sisi dalam tikungan lebih curam. Radius putar truk, tanggul pengaman, dan drainase tidak diperiksa.
+Untuk menambah ramp, sebutkan lebar, gradien, titik awal di dasar pit, dan arahnya: *"...tambahkan ramp lebar 25 m, gradien 10%, mulai dari X=1000 Y=5000, naik searah jarum jam"*. Tepi dalam ramp menjadi string 3 dan tepi luar string 4. Ada landing datar di setiap bench (default otomatis, minimal selebar ramp). Ramp hanya didukung untuk dasar pit **cembung (convex)**. Gradien diukur di garis tengah, jadi sisi dalam tikungan lebih curam. Radius putar truk, tanggul pengaman, dan drainase tidak diperiksa.
 
 Untuk memakai topografi, sebutkan file `.str` berisi kontur atau titik elevasi: *"...pakai topografi `C:/data/topo.str`"*. Volume, string, dan ramp lalu berhenti di permukaan tanah, dan garis daylight menjadi string 5. Jumlah bench harus cukup untuk melewati tanah tertinggi, dan survei harus mencakup seluruh pit. Permukaan dibuat dengan triangulasi biasa **tanpa breakline**, jadi hasilnya bisa berbeda dari DTM Surpac. File `.dtm` belum bisa dibaca.
 
 Tool ini **belum mencakup** pemisahan ore/waste, dan analisis kestabilan lereng. Tanpa topografi, volume dihitung dengan asumsi permukaan datar di elevasi crest teratas. Parameter lereng harus berasal dari kajian geoteknik dan desain perlu diperiksa mine engineer.
+
+### Membuat waste dump konseptual
+
+Contoh: *"Buat dump di `C:/data/dump.str` dari platform atas `C:/data/top.str`, 4 lift setinggi 10 m, sudut lereng 37 derajat, berm 8 m, swell 30%, topografi `C:/data/topo.str`. Apakah muat 2 juta bcm waste?"*.
+
+Dump dibentuk dari **platform atas ke bawah** sampai bertemu permukaan tanah. Lift dihitung dari atas. Hasilnya crest (string 1), toe (string 2), batas dump di tanah (string 5), volume per lift, dan kapasitas dalam bcm. Swell adalah nilai bersih setelah pemadatan. Ramp opsional: sebutkan lebar, gradien, dan titik di tepi platform tempat ramp tiba (string 3 dan 4, platform harus cembung). Tanpa topografi, tanah dianggap datar di toe lift terbawah. Kestabilan, pondasi, drainase, dan reklamasi **tidak diperiksa**.
 
 ### Menjalankan fungsi menu lewat macro
 
@@ -235,6 +242,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 | `surpac_run_python` | menjalankan Python di dalam Surpac |
 | `surpac_docs_search` / `surpac_docs_read` | mencari dan membaca manual Surpac |
 | `surpac_design_pit` | membuat string pit konseptual dan laporan volume, tanpa Surpac |
+| `surpac_design_dump` | membuat string waste dump konseptual, volume, dan kapasitas, tanpa Surpac |
 | `surpac_read_string_file` / `surpac_write_string_file` | membaca dan menulis `.str` tanpa Surpac |
 
 **Tips:** untuk fungsi menu yang parameternya belum diketahui, rekam sekali dengan `MACRO RECORD START` ... `END`, lalu berikan file `.tcl`-nya ke Claude.

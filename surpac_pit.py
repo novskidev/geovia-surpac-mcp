@@ -23,25 +23,26 @@ def base_from_segments(segments: list[dict], string: int | None = None) -> tuple
               and (s["points"][0]["x"], s["points"][0]["y"]) == (s["points"][-1]["x"], s["points"][-1]["y"])]
     if len(closed) != 1:
         found = [s["string"] for s in closed]
-        raise ValueError(f"need exactly one closed segment as pit base, found {len(closed)} (strings {found})")
+        raise ValueError(f"need exactly one closed segment as base polygon, found {len(closed)} (strings {found})")
     pts = closed[0]["points"]
     zs = [p["z"] for p in pts]
     if max(zs) - min(zs) > 0.001:
-        raise ValueError(f"pit base is not level: Z runs from {min(zs)} to {max(zs)}")
+        raise ValueError(f"base polygon is not level: Z runs from {min(zs)} to {max(zs)}")
     return [(p["x"], p["y"]) for p in pts], zs[0]
 
 
 def design_pit(base_xy: list, base_z: float, bench_height: float, batter_angle: float,
                berm_width: float, benches: int, density: float | None = None,
-               ramp: dict | None = None, topo: topos.Topo | None = None) -> tuple[list[dict], dict]:
+               ramp: dict | None = None, topo: topos.Topo | None = None,
+               join: str = "mitre") -> tuple[list[dict], dict]:
     """Expand the base upwards bench by bench. Returns (segments for write_str, report).
-    ramp: {"width", "grade_pct", "start": [x, y], "clockwise", "landing"} or None.
+    ramp: {"width", "grade_pct", "start": [x, y], "clockwise", "landing" (None = automatic)} or None.
     topo: ground surface that limits the pit, or None for flat ground at the top crest."""
     numbers = [base_z, bench_height, batter_angle, berm_width, *(c for p in base_xy for c in p[:2])]
     if density is not None:
         numbers.append(density)
     if ramp:
-        numbers += [ramp["width"], ramp["grade_pct"], ramp["landing"], *ramp["start"]]
+        numbers += [ramp["width"], ramp["grade_pct"], ramp["landing"] or 0, *ramp["start"]]
     if not all(math.isfinite(v) for v in numbers):
         raise ValueError("all inputs must be finite numbers")
     if bench_height <= 0 or berm_width < 0 or not 0 < batter_angle <= 90:
@@ -50,17 +51,17 @@ def design_pit(base_xy: list, base_z: float, bench_height: float, batter_angle: 
         raise ValueError(f"benches must be 1 to {MAX_BENCHES}")
     if density is not None and density <= 0:
         raise ValueError("density must be > 0")
-    if ramp and (ramp["width"] <= 0 or ramp["landing"] <= 0 or not 0 < ramp["grade_pct"] <= 25
+    if ramp and (ramp["width"] <= 0 or ramp["landing"] is not None and ramp["landing"] <= 0 or not 0 < ramp["grade_pct"] <= 25
                  or len(ramp["start"]) < 2):
         raise ValueError("ramp needs width > 0, landing > 0, 0 < grade <= 25 % and a start [x, y]")
     if len(base_xy) < 3:
-        raise ValueError("pit base needs at least 3 points")
+        raise ValueError("base polygon needs at least 3 points")
     base = Polygon([p[:2] for p in base_xy])
     if not base.is_valid or base.area <= 0:
-        raise ValueError("pit base polygon is invalid (self-intersecting or zero area)")
+        raise ValueError("base polygon is invalid (self-intersecting or zero area)")
 
     def outline(offset: float) -> Polygon:
-        return base.buffer(offset, join_style="mitre", mitre_limit=5) if offset > 0 else base
+        return base.buffer(offset, join_style=join, mitre_limit=5, quad_segs=32) if offset > 0 else base
 
     face = 0.0 if batter_angle == 90 else bench_height / math.tan(math.radians(batter_angle))
     segments: list[dict] = []
@@ -108,7 +109,7 @@ def design_pit(base_xy: list, base_z: float, bench_height: float, batter_angle: 
                      "volume_m3": round(volume, 1), "_v": volume})
 
     if topo:
-        cut, daylight, topo_info, topo_warnings = topos.cut(topo, shells, bench_height, base)
+        cut, daylight, topo_info, topo_warnings = topos.cut(topo, shells, bench_height, face, base)
         for i, c in enumerate(cut):
             z, top = shells[i][0], shells[i][0] + bench_height
             add(c["toe"], z, TOE_STRING, "toe", i + 1)
@@ -130,7 +131,7 @@ def design_pit(base_xy: list, base_z: float, bench_height: float, batter_angle: 
     else:
         warnings.append("Volume assumes flat ground at the top crest elevation.")
     if islands:
-        warnings.append("The walls close around unmined islands; check the outline or use a simpler base.")
+        warnings.append("The faces close around islands; check the outline or use a simpler base.")
     report = {
         "base_z": base_z, "top_z": round(base_z + height, 3), "depth_m": round(height, 3),
         "overall_slope_deg": round(math.degrees(math.atan2(height, run)), 2),
@@ -156,7 +157,7 @@ def design_pit(base_xy: list, base_z: float, bench_height: float, batter_angle: 
         del report["overall_slope_deg"]  # varies around the pit, see ramp
         report["ramp"] = ramp_info
         warnings.append("Grade is measured on the road centreline; the inside of a bend is steeper. Truck turning "
-                        "radius, safety bunds and drainage are not checked. The landing cut enlarges the pit floor.")
+                        "radius, safety bunds and drainage are not checked. The first landing enlarges the base polygon.")
     if density is not None:
         report["total_tonnes"] = round(total * density, 1)
     return segments, report

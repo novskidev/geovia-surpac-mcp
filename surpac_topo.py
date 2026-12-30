@@ -8,9 +8,22 @@ import numpy as np
 import shapely
 from shapely.geometry import MultiPoint, Polygon
 
-_DZ = 0.5            # slice thickness, m
+_DZ = 0.5            # largest slice thickness, m
+_STEP = 0.2          # largest sideways step between slices, m
 _MAX_SLICES = 600
 _MIN_LINE = 0.5      # drop shorter leftovers of clipped strings, m
+
+
+class NothingToCut(ValueError):
+    pass
+
+
+class NotReached(ValueError):
+    """The design ends before the ground does."""
+
+    def __init__(self, message: str, level: float, benches: int):
+        super().__init__(message)
+        self.level, self.benches = level, benches
 
 
 class Topo:
@@ -41,7 +54,7 @@ class Topo:
     def crop(self, area: Polygon) -> None:
         keep = np.sort(self.tree.query(area, predicate="intersects"))
         if not len(keep):
-            raise ValueError("topography does not cover the pit")
+            raise ValueError("topography does not cover the design")
         self.tri = self.tri[keep]
         self._index()
 
@@ -90,12 +103,13 @@ def _clip_rings(poly: Polygon, region) -> list[list[tuple]]:
     return out
 
 
-def cut(topo: Topo, shells: list[tuple], bench_height: float, base: Polygon):
+def cut(topo: Topo, shells: list[tuple], bench_height: float, face: float, base: Polygon):
     """shells: per bench (toe_z, toe, crest, section), section(f) being the outline at a fraction f
-    of the bench height. Returns (per bench dicts, daylight rings xyz, info, warnings)."""
+    of the bench height. face: horizontal width of a bench face. Returns (per bench dicts, daylight rings xyz, info, warnings)."""
     top_z = shells[-1][0] + bench_height
     topo.crop(shells[-1][2].buffer(1))
-    dz = max(_DZ, bench_height * len(shells) / _MAX_SLICES)
+    dz = min(_DZ, _STEP * bench_height / face) if face > 0 else _DZ
+    dz = max(dz, bench_height * len(shells) / _MAX_SLICES)
     n = math.ceil(bench_height / dz)
     dz = bench_height / n
 
@@ -111,17 +125,17 @@ def cut(topo: Topo, shells: list[tuple], bench_height: float, base: Polygon):
     # a hill behind the daylight line is not part of this pit
     kept = [g for g in everything if g.intersection(base).area > 0]
     if not kept:
-        raise ValueError("the pit base is not below the ground surface")
+        raise NothingToCut("the pit base is not below the ground surface")
     pit = shapely.union_all(kept)
 
     unfinished = pit.intersection(shells[-1][2]).intersection(topo.above(top_z + 0.001))
     if unfinished.area > 0.01:
         high = topo.tri[topo.tree.query(unfinished, predicate="intersects"), :, 2].max()
         need = max(len(shells) + 1, math.ceil((high - shells[0][0]) / bench_height))
-        raise ValueError(f"the pit stops at Z {top_z:g}, below ground that reaches about {high:.1f}; "
-                         f"try {need} benches or more")
+        raise NotReached(f"the pit stops at Z {top_z:g}, below ground that reaches about {high:.1f}; "
+                         f"try {need} benches or more", float(high), need)
     if not topo.hull.buffer(-0.01).contains(pit):
-        raise ValueError("the pit runs past the edge of the topography; supply a larger survey area")
+        raise ValueError("the design runs past the edge of the topography; supply a larger survey area")
 
     near = pit.buffer(0.05)
     rows = []
@@ -132,7 +146,8 @@ def cut(topo: Topo, shells: list[tuple], bench_height: float, base: Polygon):
                      "toe": _clip_rings(toe, low), "crest": _clip_rings(crest, high)})
 
     rings = []
-    for g in _polygons(pit.simplify(0.2)):
+    # the slices leave a staircase where the ground crosses a face
+    for g in _polygons(pit.simplify(max(_STEP, 1.1 * face * dz / bench_height))):
         for ring in (g.exterior, *g.interiors):
             xy = np.array(ring.segmentize(5).coords)
             rings.append([(x, y, z) for (x, y), z in zip(xy, topo.ground(xy))])
@@ -147,9 +162,9 @@ def cut(topo: Topo, shells: list[tuple], bench_height: float, base: Polygon):
     if topo.conflicts:
         warnings.append(f"{topo.conflicts} topography locations have several elevations; the mean was used.")
     if len(everything) > len(kept):
-        warnings.append("Separate high ground beyond the daylight line was left out of the pit.")
+        warnings.append("Separate areas beyond the daylight line were left out.")
     if base.difference(topo.above(shells[0][0])).area > 0.01:
-        warnings.append("Part of the pit base is already above the ground surface.")
+        warnings.append("Part of the base polygon is already past the ground surface.")
     return rows, rings, info, warnings
 
 
@@ -159,10 +174,10 @@ def trim_ramp(topo: Topo, inner: list, outer: list) -> tuple[list, list, dict, l
     mid = (a + b) / 2
     f = topo.ground(mid) - mid[:, 2]
     if f[0] <= 0:
-        raise ValueError("the ramp starts above the ground surface")
+        raise ValueError("the ramp start is already past the ground surface")
     out = np.flatnonzero(f <= 0)
     if not len(out):
-        raise ValueError("the ramp does not reach the ground surface; add benches")
+        raise ValueError("the ramp does not reach the ground surface; add benches or lifts")
     k = int(out[0])
     r = f[k - 1] / (f[k - 1] - f[k])
     a, b = (np.vstack([q[:k], q[k - 1] + r * (q[k] - q[k - 1])]) for q in (a, b))
@@ -170,7 +185,8 @@ def trim_ramp(topo: Topo, inner: list, outer: list) -> tuple[list, list, dict, l
     fill = max(float((q[:, 2] - topo.ground(q)).max()) for q in (a, b))
     info = {"length_to_exit_m": round(float(np.hypot(*np.diff(mid[:, :2], axis=0).T).sum()), 1),
             "exit_xyz": [round(float(v), 2) for v in mid[-1]]}
-    warnings = ["Walls above the ramp exit still leave room for the ramp, so the volume is on the high side."]
+    warnings = ["Faces past the ramp exit still leave room for the ramp, so the volume is on the high side."]
     if fill > 0.5:
-        warnings.append(f"A ramp edge is up to {fill:.1f} m above ground before the exit; it needs fill there.")
+        warnings.append(f"A ramp edge is up to {fill:.1f} m past the ground surface before the exit; "
+                        "it needs local fill (pit) or cut (dump).")
     return [tuple(map(float, p)) for p in a], [tuple(map(float, p)) for p in b], info, warnings

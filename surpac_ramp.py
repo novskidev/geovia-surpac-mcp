@@ -22,10 +22,14 @@ _JOG = 0.25      # largest sideways shift per metre of landing
 _SLICES = 8      # even, for Simpson
 
 
+class _ShortLanding(ValueError):
+    pass
+
+
 class _Rays:
     def __init__(self, base: Polygon, clockwise: bool, fan_radius: float):
         if base.convex_hull.area - base.area > 1e-6 * base.area:
-            raise ValueError("a ramp needs a convex pit base; use a convex base or design without a ramp")
+            raise ValueError("a ramp needs a convex base polygon; use a convex base or design without a ramp")
         v = np.array(orient(base).exterior.coords)[:-1]
         edge = np.roll(v, -1, axis=0) - v
         length = np.hypot(*edge.T)
@@ -80,7 +84,7 @@ class _Rays:
 
 def _single(geom) -> Polygon:
     if geom.geom_type != "Polygon":
-        raise ValueError("pit outline broke into pieces; use a larger or simpler base")
+        raise ValueError("the outline broke into pieces; use a larger or simpler base")
     return Polygon(geom.exterior)
 
 
@@ -114,13 +118,30 @@ def _narrowest(inner: list, outer: list, width: float) -> float:
                      for p, q in ((a, b), (b, a))))
 
 
-def design(*args, width: float, **kw):
-    """Returns (list of (toe, crest, volume, section), ramp inner xyz, ramp outer xyz, info)."""
+def design(base: Polygon, base_z: float, bench_height: float, face: float, berm: float, benches: int,
+           grade_pct: float, start_xy: list[float], clockwise: bool, landing: float | None, width: float):
+    """Returns (list of (toe, crest, volume, section), ramp inner xyz, ramp outer xyz, info).
+    landing None picks a length that is enough to step over the berm."""
+    length = max(width, berm / _JOG) if landing is None else landing
+    for _ in range(10):
+        try:
+            result = _fit_width(base, base_z, bench_height, face, berm, benches, grade_pct, start_xy,
+                                clockwise, length, width=width)
+            result[3]["landing_m"] = round(length, 1)
+            return result
+        except _ShortLanding:
+            if landing is not None:
+                raise
+            length *= 1.1
+    raise ValueError("no landing length found that crosses the berm; use a narrower berm or a larger base")
+
+
+def _fit_width(*args, width: float):
     # The road is laid out along the rays; where the wall runs askew to them it is narrower than
     # that, so widen the layout until the narrowest spot has the requested width.
     road = width
     for _ in range(8):
-        result = _build(*args, width=width, road=road, **kw)
+        result = _build(*args, width=width, road=road)
         narrowest = _narrowest(result[1], result[2], width)
         if narrowest >= width - 0.01:
             result[3]["narrowest_width_m"] = round(narrowest, 2)
@@ -148,10 +169,10 @@ def _build(base: Polygon, base_z: float, bench_height: float, face: float, berm:
         land, land_len = _advance(rays, begin, landing, lambda idx, t: core[idx % size] + road / 2)
         start = int(land[-1])
         if np.any((full - core)[np.arange(start, start + 3) % size] > 0.01):
-            raise ValueError("ramp_landing is too short to cross the berm here; increase it")
+            raise _ShortLanding("ramp_landing is too short to cross the berm here; increase it")
         shift = 0.0 if prev_inner is None else core[begin % size] - prev_inner
         if abs(shift) > _JOG * land_len[-1] + 1e-6:
-            raise ValueError(f"the road shifts {shift:.1f} m sideways on a landing; "
+            raise _ShortLanding(f"the road shifts {shift:.1f} m sideways on a landing; "
                              f"ramp_landing must be at least {abs(shift) / _JOG:.0f} m")
         climb, climb_len = _advance(rays, start, bench_height * 100 / grade_pct,
                                     lambda idx, t: core[idx % size] + face * t + road / 2)

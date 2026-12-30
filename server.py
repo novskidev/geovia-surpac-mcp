@@ -15,6 +15,7 @@ from mcp.server.mcpserver import MCPServer
 
 import surpac_bridge as sb
 import surpac_docs as docs
+import surpac_dump as dump
 import surpac_pit as pit
 import surpac_str as sstr
 import surpac_topo as topos
@@ -37,6 +38,8 @@ Workflow:
    tools to read/write them, then load them into Surpac.
 6. surpac_design_pit makes conceptual pit strings, optionally with one spiral ramp and cut by a topography. Ask the user for
    the slope and ramp parameters instead of assuming them, and pass on the warnings in its report.
+7. surpac_design_dump makes conceptual waste dump strings from the top platform down. Ask the user
+   for face angle, berm and swell instead of assuming them.
 Always tell the user before destructive actions (overwriting/deleting files, closing layers).
 Paths in Tcl: use forward slashes or doubled backslashes.
 """
@@ -267,38 +270,96 @@ def surpac_design_pit(output_path: str, bench_height: float, batter_angle: float
     or base_points [[x, y], ...] (x=easting) plus base_z. Units: metres, degrees, density in t/m3.
     Ramp (optional, convex base only): give ramp_width, ramp_grade_pct (10 = 10 %) and ramp_start
     [x, y], the point on the base where the road leaves the floor. It spirals up along the wall,
-    with a flat ramp_landing per bench (default: ramp width).
+    with a flat ramp_landing per bench (default: automatic,
+    at least the ramp width).
     Topography (optional): topo_path, a .str whose points (contours or spot heights) describe the
     ground. Volume, strings and ramp then stop at the ground surface. Without it the ground is
     assumed flat at the top crest. Choose enough benches to get above the highest ground.
     Crests are string 1, toes 2, ramp inner edge 3, ramp outer edge 4, daylight line 5. Set overwrite only after the user confirms."""
-    if (base_path is None) == (base_points is None):
-        raise ValueError("give either base_path or base_points")
-    if base_path is not None:
-        points, file_z = pit.base_from_segments(sstr.read_str(base_path)["segments"], base_string)
-        z = file_z if base_z is None else base_z
-        if os.path.exists(output_path) and os.path.samefile(base_path, output_path):
-            raise ValueError("output_path must differ from base_path")
-    else:
-        if base_z is None:
-            raise ValueError("base_points needs base_z")
-        points, z = base_points, base_z
-    if topo_path and os.path.exists(output_path) and os.path.samefile(topo_path, output_path):
-        raise ValueError("output_path must differ from topo_path")
-    if os.path.exists(output_path) and not overwrite:
-        return f"File exists: {output_path}. Confirm with the user, then call again with overwrite=true."
-    given = [v is not None for v in (ramp_width, ramp_grade_pct, ramp_start)]
-    if any(given) and not all(given) or ramp_landing is not None and not all(given):
-        raise ValueError("a ramp needs ramp_width, ramp_grade_pct and ramp_start")
-    ramp = {"width": ramp_width, "grade_pct": ramp_grade_pct, "start": ramp_start, "clockwise": ramp_clockwise,
-            "landing": ramp_width if ramp_landing is None else ramp_landing} if all(given) else None
+    points, z = _base_polygon(base_path, base_string, base_points, base_z)
+    exists = _check_output(output_path, overwrite, base_path, topo_path)
+    if exists:
+        return exists
+    ramp = _ramp(ramp_width, ramp_grade_pct, ramp_start, ramp_clockwise, ramp_landing)
     segments, report = pit.design_pit(points, z, bench_height, batter_angle, berm_width, benches, density, ramp,
                                       topos.Topo(sstr.read_str(topo_path)["segments"]) if topo_path else None)
     sstr.write_str(output_path, segments, name="pit", purpose="conceptual pit design")
     return json.dumps({"file": output_path, **report}, ensure_ascii=False, indent=1)
 
 
+# --------------------------------------------------------------------------- dump design
+
+@mcp.tool()
+def surpac_design_dump(output_path: str, lift_height: float, face_angle: float, berm_width: float,
+                       lifts: int, top_path: str | None = None, top_string: int | None = None,
+                       top_points: list[list[float]] | None = None, top_z: float | None = None,
+                       swell_pct: float | None = None, waste_bcm: float | None = None,
+                       ramp_width: float | None = None, ramp_grade_pct: float | None = None,
+                       ramp_top: list[float] | None = None, ramp_clockwise: bool = True,
+                       ramp_landing: float | None = None, topo_path: str | None = None,
+                       overwrite: bool = False) -> str:
+    """Design a conceptual waste dump from its top platform down to the ground and write the
+    strings to a .str file (no Surpac needed). Returns volume per lift and the capacity.
+
+    Top platform: either top_path (.str with one closed level segment; top_string picks a string
+    number) or top_points [[x, y], ...] (x=easting) plus top_z. Units: metres, degrees.
+    Lifts are counted from the top. swell_pct (30 = 30 %, net after compaction) converts the dump
+    volume to bank cubic metres; waste_bcm checks whether that much waste fits.
+    Topography (optional): topo_path, a .str with contours or spot heights; the dump then ends on
+    it. Use enough lifts to get below the lowest ground. Without it the ground is assumed flat at
+    the toe of the lowest lift.
+    Ramp (optional, convex platform only): ramp_width, ramp_grade_pct (10 = 10 %) and ramp_top
+    [x, y], the point on the platform edge where the road arrives. ramp_clockwise is the climbing
+    direction; each lift has a flat ramp_landing (default: automatic,
+    at least the ramp width).
+    Crests are string 1, toes 2, ramp inner edge 3, ramp outer edge 4, toe line on the ground 5.
+    Set overwrite only after the user confirms."""
+    points, z = _base_polygon(top_path, top_string, top_points, top_z)
+    exists = _check_output(output_path, overwrite, top_path, topo_path)
+    if exists:
+        return exists
+    segments, report = dump.design_dump(
+        points, z, lift_height, face_angle, berm_width, lifts, swell_pct, waste_bcm,
+        _ramp(ramp_width, ramp_grade_pct, ramp_top, ramp_clockwise, ramp_landing),
+        sstr.read_str(topo_path)["segments"] if topo_path else None)
+    sstr.write_str(output_path, segments, name="dump", purpose="conceptual dump design")
+    return json.dumps({"file": output_path, **report}, ensure_ascii=False, indent=1)
+
+
 # --------------------------------------------------------------------------- helpers
+
+def _base_polygon(path: str | None, string: int | None, points: list | None,
+                  z: float | None) -> tuple[list, float]:
+    if (path is None) == (points is None):
+        raise ValueError("give the polygon either as a file or as points")
+    if path is not None:
+        points, file_z = pit.base_from_segments(sstr.read_str(path)["segments"], string)
+        return points, file_z if z is None else z
+    if z is None:
+        raise ValueError("a polygon given as points needs its elevation")
+    return points, z
+
+
+def _check_output(path: str, overwrite: bool, *inputs: str | None) -> str | None:
+    """Message for the user if the file exists and may not be overwritten."""
+    if not os.path.exists(path):
+        return None
+    if any(i and os.path.samefile(i, path) for i in inputs):
+        raise ValueError("output_path must differ from the input files")
+    if not overwrite:
+        return f"File exists: {path}. Confirm with the user, then call again with overwrite=true."
+    return None
+
+
+def _ramp(width: float | None, grade_pct: float | None, start: list | None, clockwise: bool,
+          landing: float | None) -> dict | None:
+    given = [v is not None for v in (width, grade_pct, start)]
+    if not all(given):
+        if any(given) or landing is not None:
+            raise ValueError("a ramp needs its width, grade and start point")
+        return None
+    return {"width": width, "grade_pct": grade_pct, "start": start, "clockwise": clockwise, "landing": landing}
+
 
 def _tcl_quote(s: str) -> str:
     return '"' + "".join("\\" + c if c in '\\"$[]' else c for c in s) + '"'

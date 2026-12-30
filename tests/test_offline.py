@@ -252,6 +252,72 @@ def main():
         else:
             raise AssertionError(f"accepted {kw} {area}")
 
+    # dump on flat ground: A(d) = 30000 + 700d + pi d^2 around a 200 x 150 platform
+    dump_path = os.path.join(os.path.dirname(pit_path), "dump.str")
+    top = [[950, 4970], [1150, 4970], [1150, 5120], [950, 5120]]
+    dargs = dict(lift_height=10, face_angle=37, berm_width=8, lifts=3)
+
+    def run_dump(**kw):
+        r = json.loads(server.surpac_design_dump(dump_path, overwrite=True,
+                                                 **{"top_points": top, "top_z": 160, **dargs, **kw}))
+        return r, sstr.read_str(dump_path)["segments"]
+
+    dface = 10 / math.tan(math.radians(37))
+    prim = lambda d: 30000 * d + 350 * d ** 2 + math.pi * d ** 3 / 3  # noqa: E731
+    want = sum((prim(i * (dface + 8) + dface) - prim(i * (dface + 8))) * 10 / dface for i in range(3))
+    rep, segs = run_dump(swell_pct=25, waste_bcm=1e6)
+    flat_dump = rep["dump_volume_m3"]
+    assert abs(flat_dump / want - 1) < 1e-4, (flat_dump, want)
+    assert abs(rep["capacity_bcm"] - flat_dump / 1.25) < 0.1 and rep["waste_loose_m3"] == 1250000
+    assert rep["waste_fits"] == (1250000 <= flat_dump)
+    assert not run_dump(swell_pct=25, waste_bcm=flat_dump)[0]["waste_fits"]
+    assert [(s["string"], s["points"][0]["z"]) for s in segs] == [
+        (1, 160), (2, 150), (1, 150), (2, 140), (1, 140), (2, 130)]
+    assert segs[0]["points"][0]["desc"] == ["crest", "lift 1"]
+
+    # dump on sloping ground, against a dump surface computed point by point
+    survey(plane, 700, 1400, 4700, 5400)
+    rep, segs = run_dump(topo_path=topo_path, lifts=6)
+    gx, gy = np.meshgrid(np.arange(750.25, 1350, 0.5), np.arange(4750.25, 5350, 0.5))
+    d = np.hypot(np.maximum.reduce([950 - gx, gx - 1150, np.zeros_like(gx)]),
+                 np.maximum.reduce([4970 - gy, gy - 5120, np.zeros_like(gx)]))
+    lift = np.floor(d / (dface + 8))
+    dump_z = 160 - 10 * lift - np.minimum((d - lift * (dface + 8)) / dface, 1) * 10
+    thick = np.maximum(dump_z - plane(gx, gy), 0)
+    assert abs(rep["dump_volume_m3"] / (thick.sum() / 4) - 1) < 0.002, (rep["dump_volume_m3"], thick.sum() / 4)
+    assert abs(rep["topography"]["footprint_m2"] / ((thick > 0).sum() / 4) - 1) < 0.01
+    for s in segs:
+        for q in s["points"]:
+            gap = q["z"] - plane(q["x"], q["y"])
+            assert abs(gap) < 0.02 if s["string"] == 5 else gap > -0.02, (s["string"], q)
+
+    # dump ramp: from the platform down to the ground, climbing in the requested direction
+    no_ramp = rep["dump_volume_m3"]
+    for clockwise in (True, False):
+        rep, segs = run_dump(topo_path=topo_path, lifts=8, ramp_width=25, ramp_grade_pct=8,
+                             ramp_top=[1150, 4970], ramp_clockwise=clockwise)
+        assert rep["dump_volume_m3"] > no_ramp
+        x, y, z = rep["ramp"]["bottom_xyz"]
+        assert abs(plane(x, y) - z) < 0.02, rep["ramp"]
+        a, b = ([(q["x"], q["y"], q["z"]) for q in s["points"]] for s in segs if s["string"] in (3, 4))
+        assert a[0][2] == 160 and all(p[2] >= q[2] for p, q in zip(a, a[1:]))
+        assert min(Point(q[:2]).distance(LineString([p[:2] for p in b])) for q in a) > 24.95
+        up = LineString([p[:2] for p in a[::-1]])
+        cx, cy = 1050, 5045
+        turn = sum((p[0] - cx) * (q[1] - cy) - (q[0] - cx) * (p[1] - cy)
+                   for p, q in zip(up.coords, up.coords[1:]))
+        assert (turn < 0) == clockwise
+
+    for kw in (dict(lifts=1), dict(top_z=100), dict(face_angle=90), dict(waste_bcm=5), dict(lifts=0),
+               dict(ramp_width=25), dict(top_z=None)):
+        try:
+            server.surpac_design_dump(dump_path, overwrite=True, topo_path=topo_path,
+                                      **{"top_points": top, "top_z": 160, **dargs, "lifts": 6, **kw})
+        except ValueError as e:
+            assert "pit" not in str(e).split(), e
+        else:
+            raise AssertionError(f"accepted {kw}")
+
     for bad in (dict(ramp_width=25), dict(ramp_width=25, ramp_grade_pct=10, ramp_start=[0, 0])):
         try:  # incomplete ramp, then a ramp on the concave base
             server.surpac_design_pit(pit_path, base_path=base_path, overwrite=True, **{**args, **bad})

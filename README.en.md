@@ -25,6 +25,7 @@ An [MCP](https://modelcontextprotocol.io) server that connects Claude to **GEOVI
 - Measure areas, lengths and extents
 - Run Surpac menu functions: DTMs, volumes, string edits and more
 - Create a conceptual pit (toes and crests per bench) with volumes, with or without a spiral ramp and topography
+- Create a conceptual waste dump with volume and capacity
 - Run Python inside Surpac
 - Search the Surpac reference manual installed on your machine
 - Switch between several running Surpac instances
@@ -171,11 +172,17 @@ Example: *"Create a pit in `C:/data/pit.str` from the base polygon `C:/data/base
 
 The result is crest strings (number 1) and toe strings (number 2), volume per bench and the overall slope angle.
 
-To add a ramp, give its width, grade, starting point on the pit base and direction: *"...add a 25 m wide ramp at 10%, starting at X=1000 Y=5000, climbing clockwise"*. The ramp inner edge is string 3 and the outer edge string 4. Each bench has a flat landing (default length: the ramp width). Ramps need a **convex** pit base. Grade is measured on the centreline, so the inside of a bend is steeper. Truck turning radius, safety bunds and drainage are not checked.
+To add a ramp, give its width, grade, starting point on the pit base and direction: *"...add a 25 m wide ramp at 10%, starting at X=1000 Y=5000, climbing clockwise"*. The ramp inner edge is string 3 and the outer edge string 4. Each bench has a flat landing (automatic length by default, at least the ramp width). Ramps need a **convex** pit base. Grade is measured on the centreline, so the inside of a bend is steeper. Truck turning radius, safety bunds and drainage are not checked.
 
 To use a topography, name a `.str` file with contours or spot heights: *"...use the topography `C:/data/topo.str`"*. Volume, strings and ramp then stop at the ground surface, and the daylight line is string 5. Use enough benches to get above the highest ground, and a survey that covers the whole pit. The surface is a plain triangulation **without breaklines**, so it can differ from a Surpac DTM. `.dtm` files cannot be read yet.
 
 This tool does **not** cover ore/waste split or slope stability. Without a topography, volume assumes flat ground at the top crest elevation. Slope parameters must come from a geotechnical study and a mine engineer should review the design.
+
+### Creating a conceptual waste dump
+
+Example: *"Create a dump in `C:/data/dump.str` from the top platform `C:/data/top.str`, 4 lifts of 10 m, 37 degree faces, 8 m berm, 30% swell, topography `C:/data/topo.str`. Does 2 million bcm of waste fit?"*.
+
+The dump is built from the **top platform down** to the ground surface. Lifts are counted from the top. The result is crests (string 1), toes (string 2), the dump limit on the ground (string 5), volume per lift and capacity in bcm. Swell is the net value after compaction. A ramp is optional: give its width, grade and the point on the platform edge where it arrives (strings 3 and 4, convex platform only). Without a topography the ground is assumed flat at the toe of the lowest lift. Stability, foundation, drainage and rehabilitation are **not checked**.
 
 ### Running menu functions from a macro
 
@@ -235,6 +242,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 | `surpac_run_python` | runs Python inside Surpac |
 | `surpac_docs_search` / `surpac_docs_read` | searches and reads the Surpac manual |
 | `surpac_design_pit` | creates conceptual pit strings and a volume report, without Surpac |
+| `surpac_design_dump` | creates conceptual waste dump strings, volume and capacity, without Surpac |
 | `surpac_read_string_file` / `surpac_write_string_file` | reads and writes `.str` without Surpac |
 
 **Tip:** for a menu function with unknown parameters, record it once with `MACRO RECORD START` ... `END` and give Claude the `.tcl` file.
