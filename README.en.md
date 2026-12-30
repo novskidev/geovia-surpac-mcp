@@ -194,9 +194,11 @@ Example: *"Validate the drillholes in `C:/data/collar.csv`, `C:/data/survey.csv`
 - **Below detection:** `<0.01` and `-0.01` count as half by default; zero or missing are options. `-99`, `-999` and the like are missing.
 - **Composites:** fixed length from the collar, length weighted, with minimum curvature coordinates. Parts sampled for less than 50% are dropped (adjustable).
 - **Bad data:** compositing stops until errors are fixed, or the bad holes are skipped with your approval.
-- **`.str` output:** string 1, D1 hole, D2 from, D3 to, D4 and up the grades.
+- **`.str` output:** string 1, D1 hole, D2 from, D3 to, then the domain (if used) and the grades.
 
-Composites do **not follow geological domains**, and no top-cut or density weighting is applied. Azimuths are taken as grid north.
+**Geological domains (recommended):** name a geology file with hole, from, to and domain (*"...use the geology in `C:/data/geology.csv`"*), or a domain column in the assay file. Composites then restart at every contact and never mix domains. Zones thinner than half the composite length are dropped; check `sampled_length_kept_pct` per domain in the report. Without domains, composites can mix ore and waste.
+
+No top-cut or density weighting is applied. Azimuths are taken as grid north.
 
 ### Running menu functions from a macro
 

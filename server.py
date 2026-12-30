@@ -42,7 +42,7 @@ Workflow:
 7. surpac_design_dump makes conceptual waste dump strings from the top platform down. Ask the user
    for face angle, berm and swell instead of assuming them.
 8. Drillholes: run surpac_validate_drillholes before surpac_composite_drillholes. Confirm the dip
-   sign and the handling of values below detection with the user. Never hide skipped holes.
+   sign and the handling of values below detection with the user, and ask for geological domains. Never hide skipped holes.
 Always tell the user before destructive actions (overwriting/deleting files, closing layers).
 Paths in Tcl: use forward slashes or doubled backslashes.
 """
@@ -334,7 +334,8 @@ def surpac_design_dump(output_path: str, lift_height: float, face_angle: float, 
 @mcp.tool()
 def surpac_validate_drillholes(collar_path: str, assay_path: str, survey_path: str | None = None,
                                columns: dict[str, dict[str, str]] | None = None,
-                               grades: list[str] | None = None, dip_down_negative: bool = True) -> str:
+                               grades: list[str] | None = None, dip_down_negative: bool = True,
+                               geology_path: str | None = None) -> str:
     """Check drillhole CSV files (no Surpac needed): duplicates, holes without collar or survey,
     overlapping or unsampled intervals, depths past the end of hole, odd bends and grades.
 
@@ -342,8 +343,10 @@ def surpac_validate_drillholes(collar_path: str, assay_path: str, survey_path: s
     {"collar": {"hole": "BH", "x": "E", "y": "N", "z": "RL", "max_depth": "EOH"},
      "survey": {"hole": .., "depth": .., "azimuth": .., "dip": ..}, "assay": {"hole": .., "from": .., "to": ..}}.
     survey_path may be omitted if the collar file has azimuth and dip. grades: assay columns to use
-    (default: all numeric ones). dip_down_negative: true if -90 is straight down."""
-    db = drill.load(collar_path, survey_path, assay_path, columns, grades, dip_down_negative)
+    (default: all numeric ones). dip_down_negative: true if -90 is straight down.
+    Domains (optional): geology_path, a CSV with hole, from, to and domain (map under "geology"), or an
+    assay column mapped as {"assay": {"domain": ..}}."""
+    db = drill.load(collar_path, survey_path, assay_path, columns, grades, dip_down_negative, geology_path)
     return json.dumps(drill.report(db), ensure_ascii=False, indent=1)
 
 
@@ -353,27 +356,30 @@ def surpac_composite_drillholes(output_path: str, collar_path: str, assay_path: 
                                 columns: dict[str, dict[str, str]] | None = None,
                                 grades: list[str] | None = None, dip_down_negative: bool = True,
                                 below_detection: str = "half", min_coverage: float = 0.5,
-                                skip_bad_holes: bool = False, overwrite: bool = False) -> str:
+                                skip_bad_holes: bool = False, geology_path: str | None = None,
+                                overwrite: bool = False) -> str:
     """Make length-weighted composites with XYZ (minimum curvature) from drillhole CSV files and
     write them to .csv or .str (no Surpac needed). Inputs as in surpac_validate_drillholes.
+    With domains, composites restart at every contact and never mix domains.
 
     length: composite length in metres, counted from the collar. below_detection: how "<0.01" and
     "-0.01" are used: half, zero or missing (-99, -999 etc. are always missing). min_coverage: share of
     the length that must be sampled. Stops on data errors; skip_bad_holes leaves those holes out
-    (ask the user first). In a .str: string 1, D1 hole, D2 from, D3 to, D4... grades.
+    (ask the user first). In a .str: string 1, D1 hole, D2 from, D3 to, then the
+    domain if used, then the grades.
     Set overwrite only after the user confirms."""
     kind = os.path.splitext(output_path)[1].lower()
     if kind not in (".csv", ".str"):
         raise ValueError("output_path must end with .csv or .str")
-    exists = _check_output(output_path, overwrite, collar_path, survey_path, assay_path)
+    exists = _check_output(output_path, overwrite, collar_path, survey_path, assay_path, geology_path)
     if exists:
         return exists
-    db = drill.load(collar_path, survey_path, assay_path, columns, grades, dip_down_negative)
+    db = drill.load(collar_path, survey_path, assay_path, columns, grades, dip_down_negative, geology_path)
     composites, report = drill.composite(db, length, below_detection, min_coverage, skip_bad_holes)
     if kind == ".str":
         sstr.write_str(output_path, drill.to_segments(composites, db["grades"]),
                        name="composites", purpose="drillhole composites")
-        report["descriptions"] = ["hole", "from", "to", *db["grades"]]
+        report["descriptions"] = ["hole", "from", "to", *(["domain"] if db["runs"] is not None else []), *db["grades"]]
     else:
         data = drill.to_csv(composites, db["grades"])
         with open(output_path, "wb") as f:

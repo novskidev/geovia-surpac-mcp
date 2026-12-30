@@ -445,6 +445,61 @@ def main():
     rep = json.loads(server.surpac_composite_drillholes(comp_path, length=2, skip_bad_holes=True, **paths))
     assert rep["holes_used"] == 2 and "OVER" in rep["holes_skipped"]
 
+    # domains: from a geology file, against sampling every 10 cm
+    names["geology"] = os.path.join(ddir, "geology.csv")
+    geo_path = names["geology"]
+    table("collar", *collar), table("survey", *survey), table("assay", *assay)
+    geo = [["A1", 0, 12.3, "WASTE"], ["A1", 12.3, 20, "ORE"], ["A1", 20, 31.7, "ORE"], ["A1", 31.7, 60, "WASTE"],
+           ["A2", 0, 40.4, "WASTE"], ["A2", 40.4, 41.1, "ORE"], ["A2", 41.1, 80, "WASTE"]]
+    table("geology", ["HoleID", "From", "To", "Lith"], *geo)
+    rep = json.loads(server.surpac_validate_drillholes(geology_path=geo_path, **paths))
+    assert rep["valid"] and rep["domain_length_m"] == {"ORE": 20.1, "WASTE": 119.9}, rep
+    assert {"assay crosses a domain contact", "assay without a domain (fully or partly)"} <= {
+        e["issue"] for e in rep["warnings"]}
+    rep = json.loads(server.surpac_composite_drillholes(comp_path, length=2, geology_path=geo_path,
+                                                        overwrite=True, **paths))
+    with open(comp_path, encoding="utf-8") as fh:
+        comps = list(csv.DictReader(fh))
+    for c in comps:
+        f, t = float(c["from"]), float(c["to"])
+        assert any(g[0] == c["hole_id"] and g[3] == c["domain"] for g in geo)
+        got = []
+        for k in range(round((t - f) * 10)):
+            d_ = f + 0.05 + k * 0.1
+            assert [g[3] for g in geo if g[0] == c["hole_id"] and g[1] < d_ < g[2]] == [c["domain"]], (c, d_)
+            got += [r[4] for r in assay[1:] if r[0] == c["hole_id"] and r[1] < d_ < r[2]]
+        assert abs(float(c["Au"]) - sum(got) / len(got)) < 1e-4, c
+    ore = [float(c["from"]) for c in comps if c["domain"] == "ORE"]
+    # restarts at the contact, runs through the join at 20 m; 0.7 m of ore in A2 is too short
+    assert ore == [round(12.3 + 2 * k, 1) for k in range(10)], ore
+    assert rep["by_domain"]["ORE"]["composites"] == 10
+    assert abs(rep["by_domain"]["ORE"]["Au"]["sampled_length_kept_pct"] - 100 * 19.4 / 20.1) < 0.06
+    assert rep["assay_length_without_domain_m"] == 10
+    server.surpac_composite_drillholes(comp_str, length=2, geology_path=geo_path, overwrite=True, **paths)
+    assert sstr.read_str(comp_str)["segments"][0]["points"][0]["desc"][:4] == ["A1", "0.000", "2.000", "WASTE"]
+
+    # the same domains as an assay column; noted but unused until mapped
+    whole = [["A1", 0, 30, "WASTE"], ["A1", 30, 60, "ORE"], ["A2", 0, 90, "ORE"]]
+    fine = [[h, k, k + 1, k % 7, "WASTE" if h == "A1" and k < 30 else "ORE"]
+            for h, n in (("A1", 60), ("A2", 90)) for k in range(n)]
+    table("geology", ["HoleID", "From", "To", "Lith"], *whole)
+    table("assay", ["HoleID", "From", "To", "Au", "Zone"], *fine)
+    results = []
+    for kw in (dict(geology_path=geo_path), dict(columns={"assay": {"domain": "Zone"}})):
+        server.surpac_composite_drillholes(comp_path, length=4, overwrite=True, **paths, **kw)
+        with open(comp_path, encoding="utf-8") as fh:
+            results.append(list(csv.DictReader(fh)))
+    assert results[0] == results[1] and {c["domain"] for c in results[0]} == {"ORE", "WASTE"}
+    assert "Zone" in str(json.loads(server.surpac_validate_drillholes(**paths))["notes"])
+
+    table("geology", ["HoleID", "From", "To", "Lith"], ["A1", 0, 30, "Ore"], ["A1", 29, 60, "ORE"], ["A2", 5, 5, "ORE"],
+          ["A9", 0, 5, "ORE"])
+    rep = json.loads(server.surpac_validate_drillholes(geology_path=geo_path, **paths))
+    assert {e["issue"] for e in rep["errors"]} == {
+        "overlapping geology intervals", "geology interval missing or from not smaller than to",
+        "geology for a hole without collar"}, rep["errors"]
+    assert "domain written in several ways, kept as separate domains" in {e["issue"] for e in rep["warnings"]}
+
     # docs
     if docs.docs_root():
         hits = docs.search("SclFunction", section="scl", limit=3)

@@ -24,11 +24,13 @@ _ALIASES = {
     "dip": "dip inclination incl",
     "from": "from depthfrom fromm mfrom sampfrom",
     "to": "to depthto tom mto sampto",
+    "domain": "domain geodomain oredomain zone lithology lith lithcode rocktype rockcode rock geology code",
 }
 _FIELDS = {  # (required, optional)
     "collar": (("hole", "x", "y", "z"), ("max_depth", "azimuth", "dip")),
     "survey": (("hole", "depth", "azimuth", "dip"), ()),
-    "assay": (("hole", "from", "to"), ()),
+    "assay": (("hole", "from", "to"), ("domain",)),
+    "geology": (("hole", "from", "to", "domain"), ()),
 }
 _NOT_GRADES = {"sample", "sampleid", "sampleno", "samplenumber", "length", "interval", "width", "recovery"}
 _BLANK = {"", "-", "na", "n/a", "nan", "null", "none", "ns", "nr"}
@@ -87,6 +89,8 @@ def _load(path: str, table: str, columns: dict | None) -> tuple[list[dict], dict
                 raise ValueError(f"{table} file has no column {given[field]!r}; it has {header}")
             found[field] = given[field]
             continue
+        if table == "assay" and field == "domain":
+            continue  # only on request, it changes the composites
         by_name = {_norm(h): h for h in reversed(header) if h not in given.values()}
         match = next((by_name[a] for a in _ALIASES[field].split() if a in by_name), None)
         if match:
@@ -177,11 +181,14 @@ class Trace:
 
 
 def load(collar_path: str, survey_path: str | None, assay_path: str, columns: dict | None = None,
-         grades: list[str] | None = None, dip_down_negative: bool = True) -> dict:
-    """Read and check the three tables. Returns collars, stations, intervals, grades and issues."""
+         grades: list[str] | None = None, dip_down_negative: bool = True,
+         geology_path: str | None = None) -> dict:
+    """Read and check the tables. Domains come from the geology file or, if mapped, an assay column."""
     columns = columns or {}
     if set(columns) - set(_FIELDS):
         raise ValueError(f"columns must be grouped under {list(_FIELDS)}")
+    if geology_path and "domain" in (columns.get("assay") or {}):
+        raise ValueError("take the domain from the geology file or from the assay file, not both")
     issues = _Issues()
     used: dict = {}
 
@@ -323,6 +330,18 @@ def load(collar_path: str, survey_path: str | None, assay_path: str, columns: di
         if hole not in intervals:
             issues.add("warning", "hole without assays", hole, "no intervals")
 
+    geology = None
+    if geology_path:
+        geology = _geology(geology_path, columns.get("geology"), collars, issues, used)
+    elif "domain" in c:
+        geology = {}
+        for r in rows:
+            geology.setdefault(r[c["hole"]], {})[f"line {r['_line']}"] = r[c["domain"]]
+        geology = {h: [(a, b, geology[h][line], line) for a, b, _, line in v] for h, v in intervals.items()}
+    runs = None
+    if geology is not None:
+        runs = _runs(geology, intervals, issues)
+
     stats = {}
     for g in grades:
         v = sorted(x[0] for x in values[g])
@@ -344,20 +363,88 @@ def load(collar_path: str, survey_path: str | None, assay_path: str, columns: di
                      "using any coordinates.")
     if from_collar:
         notes.append(f"{len(from_collar)} holes have no survey rows; azimuth and dip come from the collar file.")
+    if geology is None:
+        likely = [h for h in header if _norm(h) in _ALIASES["domain"].split()]
+        if likely:
+            notes.append(f"The assay file has columns that look like geology ({', '.join(likely)}); they are not "
+                         "used as domains unless mapped with columns.")
     if "max_depth" not in used["collar"]:
         notes.append("The collar file has no hole depth, so depths were not checked against it.")
     return {"collars": collars, "stations": stations, "intervals": intervals, "grades": grades,
-            "issues": issues, "stats": stats, "columns": used, "notes": notes}
+            "issues": issues, "stats": stats, "columns": used, "notes": notes, "runs": runs}
+
+
+def _geology(path: str, columns: dict | None, collars: dict, issues: _Issues, used: dict) -> dict:
+    rows, c, _ = _load(path, "geology", columns)
+    used["geology"] = c
+    out: dict[str, list] = {}
+    for r in rows:
+        hole, line = r[c["hole"]] or "(blank)", f"line {r['_line']}"
+        if hole not in collars:
+            issues.add("error", "geology for a hole without collar", hole, line)
+            continue
+        a, b = _number(r[c["from"]]), _number(r[c["to"]])
+        if a is None or b is None or not 0 <= a < b <= MAX_DEPTH:
+            issues.add("error", "geology interval missing or from not smaller than to", hole,
+                       f"{line}, {r[c['from']]!r} to {r[c['to']]!r}")
+            continue
+        end = collars[hole]["max_depth"]
+        if end is not None and b > end + _TOL:
+            issues.add("warning", "geology deeper than the hole", hole, f"{line}, {b:g} > {end:g}")
+        out.setdefault(hole, []).append((a, b, r[c["domain"]], line))
+    for hole, v in out.items():
+        v.sort(key=lambda i: i[:2])
+        reach = 0.0
+        for a, b, _, line in v:
+            if a < reach - _TOL:
+                issues.add("error", "overlapping geology intervals", hole,
+                           f"{line}, {a:g}-{b:g} m starts before {reach:g} m")
+            reach = max(reach, b)
+    return out
+
+
+def _runs(geology: dict, intervals: dict, issues: _Issues) -> dict[str, list[list]]:
+    """Per hole [from, to, domain], joining touching intervals of the same domain."""
+    runs: dict[str, list[list]] = {}
+    spellings: dict[str, dict[str, str]] = {}
+    for hole, v in geology.items():
+        out = runs.setdefault(hole, [])
+        for a, b, domain, _ in v:
+            if domain.lower() in _BLANK:
+                continue
+            spellings.setdefault(" ".join(domain.lower().split()), {}).setdefault(domain, hole)
+            if out and out[-1][2] == domain and abs(a - out[-1][1]) <= _TOL:
+                out[-1][1] = b
+            else:
+                out.append([a, b, domain])
+    for names in spellings.values():
+        if len(names) > 1:
+            issues.add("warning", "domain written in several ways, kept as separate domains",
+                       next(iter(names.values())), ", ".join(map(repr, names)))
+    for hole, v in intervals.items():
+        for a, b, _, line in v:
+            parts = [(max(a, r[0]), min(b, r[1])) for r in runs.get(hole, ())
+                     if min(b, r[1]) - max(a, r[0]) > _TOL]
+            if sum(hi - lo for lo, hi in parts) < b - a - _TOL:
+                issues.add("warning", "assay without a domain (fully or partly)", hole, f"{line}, {a:g}-{b:g} m")
+            if len(parts) > 1:
+                issues.add("warning", "assay crosses a domain contact", hole, f"{line}, {a:g}-{b:g} m")
+    return runs
 
 
 def report(db: dict) -> dict:
     issues = db["issues"]
     errors = issues.listing("error")
+    domains: dict[str, float] = {}
+    for v in (db["runs"] or {}).values():
+        for a, b, domain in v:
+            domains[domain] = domains.get(domain, 0.0) + b - a
     return {
         "valid": not errors, "holes": len(db["collars"]),
         "survey_stations": sum(map(len, db["stations"].values())),
         "assay_intervals": sum(map(len, db["intervals"].values())),
         "columns_used": db["columns"], "grades": db["stats"],
+        **({"domain_length_m": {d: round(v, 2) for d, v in sorted(domains.items())}} if db["runs"] is not None else {}),
         "errors": errors, "warnings": issues.listing("warning"),
         "holes_with_errors": sorted(issues.bad_holes), "notes": db["notes"],
     }
@@ -365,7 +452,8 @@ def report(db: dict) -> dict:
 
 def composite(db: dict, length: float, below_detection: str = "half", min_coverage: float = 0.5,
               skip_bad_holes: bool = False) -> tuple[list[dict], dict]:
-    """Length-weighted composites on a fixed grid from the collar. Returns (composites, report)."""
+    """Length-weighted composites, counted from the collar or, with domains, from each contact.
+    Returns (composites, report)."""
     if not 0.1 <= length <= 1000:
         raise ValueError("composite length must be 0.1 to 1000 m")
     if not 0 < min_coverage <= 1:
@@ -385,73 +473,100 @@ def composite(db: dict, length: float, below_detection: str = "half", min_covera
             return None if factor is None else v * factor
         return v
 
-    out, dropped = [], 0
-    raw = {g: [0.0, 0.0] for g in grades}   # length, metal
-    kept = {g: [0.0, 0.0] for g in grades}
+    out, dropped, no_domain = [], 0, 0.0
+    # (domain, grade) -> [length, metal]
+    raw: dict[tuple, list] = {}
+    kept: dict[tuple, list] = {}
+
+    def tally(table: dict, domain: str | None, g: str, size: float, metal: float) -> None:
+        e = table.setdefault((domain, g), [0.0, 0.0])
+        e[0] += size
+        e[1] += metal
+
     holes = [h for h in db["intervals"] if h not in bad]
     for hole in holes:
-        bins: dict[int, dict] = {}
+        bins: dict[tuple, dict] = {}
+        runs = [(0.0, math.inf, None)] if db["runs"] is None else db["runs"].get(hole, [])
         for a, b, parsed, _ in db["intervals"][hole]:
-            vals = {g: value(*parsed[g]) for g in grades}
-            for g, v in vals.items():
-                if v is not None:
-                    raw[g][0] += b - a
-                    raw[g][1] += (b - a) * v
-            for k in range(int(a / length), math.ceil(b / length)):
-                lo, hi = max(a, k * length), min(b, (k + 1) * length)
-                if hi - lo < 1e-9:
+            vals = {g: v for g in grades if (v := value(*parsed[g])) is not None}
+            covered = 0.0
+            for start, end, domain in runs:
+                p, q = max(a, start), min(b, end)
+                if q - p < 1e-9:
                     continue
-                e = bins.setdefault(k, {"from": lo, "to": hi, "g": {g: [0.0, 0.0] for g in grades}})
-                e["from"], e["to"] = min(e["from"], lo), max(e["to"], hi)
+                covered += q - p
                 for g, v in vals.items():
-                    if v is not None:
+                    tally(raw, domain, g, q - p, (q - p) * v)
+                for n in range(int((p - start) / length), math.ceil((q - start) / length)):
+                    lo, hi = max(p, start + n * length), min(q, start + (n + 1) * length)
+                    if hi - lo < 1e-9:
+                        continue
+                    e = bins.setdefault((start, n), {"from": lo, "to": hi, "domain": domain,
+                                                     "g": {g: [0.0, 0.0] for g in grades}})
+                    e["from"], e["to"] = min(e["from"], lo), max(e["to"], hi)
+                    for g, v in vals.items():
                         e["g"][g][0] += hi - lo
                         e["g"][g][1] += (hi - lo) * v
+            no_domain += b - a - covered
         trace = Trace(db["collars"][hole]["xyz"], db["stations"][hole])
-        for k in sorted(bins):
-            e = bins[k]
+        for key in sorted(bins):
+            e = bins[key]
             good = {g: s for g, s in e["g"].items() if s[0] >= min_coverage * length - 1e-6}
             if not good:
                 dropped += 1
                 continue
             for g, s in good.items():
-                kept[g][0] += s[0]
-                kept[g][1] += s[1]
+                tally(kept, e["domain"], g, *s)
             x, y, z = trace.at((e["from"] + e["to"]) / 2)
             out.append({"hole": hole, "from": e["from"], "to": e["to"], "x": x, "y": y, "z": z,
+                        "domain": e["domain"],
                         "grades": {g: good[g][1] / good[g][0] if g in good else None for g in grades}})
     if not out:
-        raise ValueError("no composites left; check the grades, composite length and min_coverage")
-    mean = {g: {"samples": round(raw[g][1] / raw[g][0], 4) if raw[g][0] else None,
-                "composites": round(kept[g][1] / kept[g][0], 4) if kept[g][0] else None,
-                "sampled_length_kept_pct": round(100 * kept[g][0] / raw[g][0], 1) if raw[g][0] else None}
-            for g in grades}
-    return out, {
+        raise ValueError("no composites left; check the grades, domains, composite length and min_coverage")
+
+    def means(domains: list) -> dict:
+        res = {}
+        for g in grades:
+            r, c = ([sum(t[d, g][n] for d in domains if (d, g) in t) for n in (0, 1)] for t in (raw, kept))
+            res[g] = {"samples": round(r[1] / r[0], 4) if r[0] else None,
+                      "composites": round(c[1] / c[0], 4) if c[0] else None,
+                      "sampled_length_kept_pct": round(100 * c[0] / r[0], 1) if r[0] else None}
+        return res
+
+    names = sorted({d for d, _ in raw}, key=str)
+    rep = {
         "composites": len(out), "composite_length_m": length, "holes_used": len({c["hole"] for c in out}),
         "holes_skipped": sorted(bad), "dropped_short_or_unsampled": dropped,
-        "below_detection": below_detection, "length_weighted_mean": mean,
-        "warnings": [f"{e['issue']}: {e['count']}" for e in db["issues"].listing("warning")] + db["notes"] + [
-            "Composites ignore geology and may mix domains. No top-cut or density weighting was applied. "
-            "Azimuths are taken as grid north."],
-    }
+        "below_detection": below_detection, "length_weighted_mean": means(names)}
+    mixing = "Composites ignore geology and may mix domains. "
+    if db["runs"] is not None:
+        mixing = "Composites restart at every domain contact; leftovers under min_coverage are dropped. "
+        rep["by_domain"] = {d: {"composites": sum(c["domain"] == d for c in out), **means([d])} for d in names}
+        rep["assay_length_without_domain_m"] = round(no_domain, 2)
+    rep["warnings"] = [f"{e['issue']}: {e['count']}" for e in db["issues"].listing("warning")] + db["notes"] + [
+        mixing + "No top-cut or density weighting was applied. Azimuths are taken as grid north."]
+    return out, rep
 
 
 def to_csv(composites: list[dict], grades: list[str]) -> bytes:
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
-    w.writerow(["hole_id", "from", "to", "x", "y", "z", *grades])
+    domains = composites[0]["domain"] is not None
+    w.writerow(["hole_id", "from", "to", "x", "y", "z", *(["domain"] if domains else []), *grades])
     for c in composites:
         w.writerow([c["hole"], *(f"{c[k]:.3f}" for k in ("from", "to", "x", "y", "z")),
+                    *([c["domain"]] if domains else []),
                     *("" if c["grades"][g] is None else f"{c['grades'][g]:.6g}" for g in grades)])
     return buf.getvalue().encode("utf-8")
 
 
 def to_segments(composites: list[dict], grades: list[str]) -> list[dict]:
-    """One segment per hole, string 1. D1 hole, D2 from, D3 to, then the grades."""
+    """One segment per hole, string 1. D1 hole, D2 from, D3 to, the domain if used, then the grades."""
     segments: dict[str, dict] = {}
     for c in composites:
         segments.setdefault(c["hole"], {"string": 1, "points": []})["points"].append({
             "x": c["x"], "y": c["y"], "z": c["z"],
             "desc": [c["hole"], f"{c['from']:.3f}", f"{c['to']:.3f}",
+                     *([] if c["domain"] is None else [c["domain"]]),
                      *("" if c["grades"][g] is None else f"{c['grades'][g]:.6g}" for g in grades)]})
     return list(segments.values())

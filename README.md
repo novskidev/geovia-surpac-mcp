@@ -194,9 +194,11 @@ Contoh: *"Validasi data bor `C:/data/collar.csv`, `C:/data/survey.csv`, `C:/data
 - **Di bawah batas deteksi:** `<0.01` dan `-0.01` dihitung setengahnya secara default; bisa diganti nol atau kosong. `-99`, `-999`, dan sejenisnya dianggap kosong.
 - **Komposit:** panjang tetap dihitung dari collar, dibobot panjang, dengan koordinat minimum curvature. Bagian yang tersampel kurang dari 50% dibuang (bisa diubah).
 - **Data bermasalah:** komposit ditolak sampai kesalahan diperbaiki, atau lubang yang salah dilewati atas persetujuan Anda.
-- **Output `.str`:** string 1, D1 lubang, D2 from, D3 to, D4 dan seterusnya kadar.
+- **Output `.str`:** string 1, D1 lubang, D2 from, D3 to, lalu domain (jika dipakai) dan kadar.
 
-Komposit **tidak mengikuti domain geologi**, dan tidak ada top-cut maupun pembobotan densitas. Azimuth dianggap terhadap utara grid.
+**Domain geologi (disarankan):** sebutkan file geologi berisi lubang, from, to, dan domain (*"...pakai geologi `C:/data/geology.csv`"*), atau kolom domain di file assay. Komposit lalu dimulai ulang di setiap kontak dan tidak pernah mencampur domain. Zona yang lebih tipis dari setengah panjang komposit ikut terbuang; periksa `sampled_length_kept_pct` per domain di laporan. Tanpa domain, komposit bisa mencampur ore dan waste.
+
+Tidak ada top-cut maupun pembobotan densitas. Azimuth dianggap terhadap utara grid.
 
 ### Menjalankan fungsi menu lewat macro
 
