@@ -50,7 +50,7 @@ Surpac punya fitur bawaan **Remote Control** yang menerima script lewat port TCP
 - Windows 10 / 11
 - GEOVIA Surpac (proyek asal melaporkan sudah diuji pada 7.9.2 dan 8.0 / 2027)
 - Python 3.10+ dengan Tcl/Tk (bawaan installer python.org, dipakai oleh tes)
-- Claude Desktop atau Claude Code
+- Claude Desktop, Claude Code, atau [AI agent lain](#memakai-ai-agent-selain-claude) yang mendukung MCP stdio
 - Surpac Python Runtime, hanya untuk menjalankan Python di dalam Surpac
 
 ## Instalasi langkah demi langkah
@@ -144,6 +144,133 @@ claude mcp add geovia-surpac --scope user -e PYTHONUTF8=1 -- python "C:\geovia-s
   }
 }
 ```
+
+## Memakai AI agent selain Claude
+
+Server ini memakai MCP standar lewat stdio, jadi bisa dipakai agent lain yang mendukung **server MCP lokal (stdio)**. Agent harus berjalan di komputer Windows yang sama dengan Surpac; agent yang berjalan di cloud tidak bisa menjangkau Surpac.
+
+### 1. Pasang server
+
+Ikuti Langkah 1 (tanpa Claude) dan Langkah 2 di atas, lalu:
+
+```powershell
+cd C:\geovia-surpac-mcp
+python -m pip install -r requirements.txt
+python tests\test_offline.py
+```
+
+**Lewati `install.ps1`**, karena installer itu hanya mendaftarkan server ke Claude.
+
+### 2. Daftarkan ke agent
+
+Jika file konfigurasi sudah berisi server lain, tambahkan hanya bagian `geovia-surpac`. `~` berarti `C:\Users\NAMA_ANDA`. Jika `python` tidak ditemukan, ganti dengan path lengkap dari `(Get-Command python).Source`.
+
+**OpenAI Codex** (`~/.codex/config.toml`; dipakai CLI, ekstensi IDE, dan aplikasi desktop ChatGPT):
+
+```toml
+[mcp_servers.geovia-surpac]
+command = "python"
+args = ['C:\geovia-surpac-mcp\server.py']
+env = { PYTHONUTF8 = "1" }
+tool_timeout_sec = 600
+```
+
+Batas waktu tool bawaan Codex 60 detik, terlalu pendek untuk sebagian operasi Surpac, jadi `tool_timeout_sec` dinaikkan.
+
+**GitHub Copilot di VS Code dan Copilot CLI** (`~/.copilot/mcp-config.json`):
+
+```json
+{
+  "mcpServers": {
+    "geovia-surpac": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["C:\\geovia-surpac-mcp\\server.py"],
+      "env": { "PYTHONUTF8": "1" },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+**Cursor / Grok Build** (`~/.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "geovia-surpac": {
+      "command": "python",
+      "args": ["C:\\geovia-surpac-mcp\\server.py"],
+      "env": { "PYTHONUTF8": "1" }
+    }
+  }
+}
+```
+
+**Google Antigravity** (tersimpan di `~/.gemini/config/mcp_config.json`):
+
+```powershell
+agy mcp add -e PYTHONUTF8=1 geovia-surpac -- python "C:\geovia-surpac-mcp\server.py"
+```
+
+**OpenCode** (`~/.config/opencode/opencode.json`):
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "geovia-surpac": {
+        "type": "local",
+        "command": ["python", "C:\\geovia-surpac-mcp\\server.py"],
+        "environment": { "PYTHONUTF8": "1" },
+        "timeout": { "execution": 600000 }
+      }
+    }
+  }
+}
+```
+
+**Agent lain:** cari menu "MCP server" bertipe `stdio` atau `local`, lalu isi:
+
+| Isian | Nilai |
+|---|---|
+| Nama | `geovia-surpac` |
+| Command | `python` |
+| Arguments | `C:\geovia-surpac-mcp\server.py` |
+| Environment | `PYTHONUTF8=1` |
+| Timeout tool | 600 detik, jika bisa diatur |
+
+Banyak agent menerima format `mcpServers` seperti contoh Cursor di atas. Format konfigurasi sering berubah; contoh ini mengikuti dokumentasi resmi per Desember 2026.
+
+### 3. Cek
+
+1. Restart agent, lalu buka daftar MCP-nya (misalnya `codex mcp list`, `agy mcp list`, atau `opencode mcp list`).
+2. Jalankan Surpac dan tulis: *"Panggil `surpac_status` dan laporkan hasilnya"*.
+
+Contoh perintah di [Cara pemakaian](#cara-pemakaian) berlaku untuk semua agent; ganti saja kata "Claude" dengan agent Anda.
+
+### 4. Beri aturan kerja ke agent
+
+Server sudah mengirim petunjuk ke agent, tetapi tidak semua agent menampilkannya ke model. Salin aturan ini ke file instruksi agent, misalnya `AGENTS.md` di folder kerja Anda:
+
+```markdown
+# Aturan memakai tool geovia-surpac
+
+- Panggil surpac_status sebelum tool yang mengendalikan Surpac. Jika tidak ditemukan, minta pengguna membuka Surpac.
+- Jangan menebak perintah SCL atau parameter form. Cari dengan surpac_docs_search, atau minta rekaman macro.
+- Minta persetujuan sebelum menimpa atau menghapus file, menutup layer, memakai overwrite=true, atau akhiran "!".
+- Tanyakan parameter desain (sudut lereng, berm, ramp, swell, densitas). Jangan mengarang nilainya.
+- Data bor: jalankan surpac_validate_drillholes sebelum komposit. Pastikan tanda dip dan domain geologi.
+- Model variogram dan top-cut harus disetujui pengguna sebelum surpac_estimate_blocks.
+- Sampaikan semua warnings dari hasil tool. Jangan menyebut estimasi sebagai resource terklasifikasi.
+- Koordinat: x = easting, y = northing. Di path Tcl gunakan "/", misalnya C:/data/pit1.str.
+- Laporkan kegagalan apa adanya. Jangan mengklaim berhasil tanpa memeriksa hasilnya.
+```
+
+**Keamanan:** biarkan persetujuan tool tetap aktif, terutama untuk `surpac_run_tcl`, `surpac_run_python`, dan `surpac_run_function`. Jangan memakai mode yang menyetujui semuanya otomatis.
+
+**Update:** jalankan `git pull`, lalu `python -m pip install -r requirements.txt`, dan restart agent.
 
 ## Cara pemakaian
 

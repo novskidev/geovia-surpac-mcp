@@ -50,7 +50,7 @@ Surpac has a built-in **Remote Control** feature that accepts scripts on a local
 - Windows 10 / 11
 - GEOVIA Surpac (the original project reports testing on 7.9.2 and 8.0 / 2027)
 - Python 3.10+ with Tcl/Tk (included in the python.org installer, used by the tests)
-- Claude Desktop or Claude Code
+- Claude Desktop, Claude Code, or [another AI agent](#using-ai-agents-other-than-claude) that supports stdio MCP
 - Surpac Python Runtime, only for running Python inside Surpac
 
 ## Installation, step by step
@@ -144,6 +144,133 @@ claude mcp add geovia-surpac --scope user -e PYTHONUTF8=1 -- python "C:\geovia-s
   }
 }
 ```
+
+## Using AI agents other than Claude
+
+This is a standard MCP server over stdio, so it can be used by other agents that support **local (stdio) MCP servers**. The agent must run on the same Windows PC as Surpac; agents running in the cloud cannot reach it.
+
+### 1. Install the server
+
+Follow Step 1 (without Claude) and Step 2 above, then:
+
+```powershell
+cd C:\geovia-surpac-mcp
+python -m pip install -r requirements.txt
+python tests\test_offline.py
+```
+
+**Skip `install.ps1`**: it only registers the server with Claude.
+
+### 2. Register it with your agent
+
+If the config file already lists other servers, add only the `geovia-surpac` entry. `~` means `C:\Users\YOUR_NAME`. If `python` is not found, use the full path from `(Get-Command python).Source`.
+
+**OpenAI Codex** (`~/.codex/config.toml`; shared by the CLI, IDE extension and ChatGPT desktop app):
+
+```toml
+[mcp_servers.geovia-surpac]
+command = "python"
+args = ['C:\geovia-surpac-mcp\server.py']
+env = { PYTHONUTF8 = "1" }
+tool_timeout_sec = 600
+```
+
+Codex stops tools after 60 seconds by default, too short for some Surpac operations, so `tool_timeout_sec` is raised.
+
+**GitHub Copilot in VS Code and Copilot CLI** (`~/.copilot/mcp-config.json`):
+
+```json
+{
+  "mcpServers": {
+    "geovia-surpac": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["C:\\geovia-surpac-mcp\\server.py"],
+      "env": { "PYTHONUTF8": "1" },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+**Cursor / Grok Build** (`~/.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "geovia-surpac": {
+      "command": "python",
+      "args": ["C:\\geovia-surpac-mcp\\server.py"],
+      "env": { "PYTHONUTF8": "1" }
+    }
+  }
+}
+```
+
+**Google Antigravity** (saved in `~/.gemini/config/mcp_config.json`):
+
+```powershell
+agy mcp add -e PYTHONUTF8=1 geovia-surpac -- python "C:\geovia-surpac-mcp\server.py"
+```
+
+**OpenCode** (`~/.config/opencode/opencode.json`):
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "geovia-surpac": {
+        "type": "local",
+        "command": ["python", "C:\\geovia-surpac-mcp\\server.py"],
+        "environment": { "PYTHONUTF8": "1" },
+        "timeout": { "execution": 600000 }
+      }
+    }
+  }
+}
+```
+
+**Other agents:** look for an "MCP server" setting of type `stdio` or `local` and enter:
+
+| Field | Value |
+|---|---|
+| Name | `geovia-surpac` |
+| Command | `python` |
+| Arguments | `C:\geovia-surpac-mcp\server.py` |
+| Environment | `PYTHONUTF8=1` |
+| Tool timeout | 600 seconds, if adjustable |
+
+Many agents accept the `mcpServers` format of the Cursor example above. Config formats change often; these examples follow the official documentation as of December 2026.
+
+### 3. Check
+
+1. Restart the agent and open its MCP list (for example `codex mcp list`, `agy mcp list` or `opencode mcp list`).
+2. Start Surpac and ask: *"Call `surpac_status` and report the result"*.
+
+The prompts under [Usage](#usage) work with any agent; read "Claude" as your agent.
+
+### 4. Give the agent working rules
+
+The server sends instructions to the agent, but not every agent shows them to the model. Copy these rules into the agent's instruction file, for example `AGENTS.md` in your working folder:
+
+```markdown
+# Rules for the geovia-surpac tools
+
+- Call surpac_status before any tool that controls Surpac. If it is not found, ask the user to start Surpac.
+- Never guess SCL commands or form parameters. Use surpac_docs_search or ask for a recorded macro.
+- Ask for approval before overwriting or deleting files, closing layers, or using overwrite=true or a "!" suffix.
+- Ask for design parameters (slope angles, berms, ramps, swell, density). Never make them up.
+- Drillholes: run surpac_validate_drillholes before compositing. Confirm the dip sign and geological domains.
+- The user must approve the variogram model and top-cut before surpac_estimate_blocks.
+- Pass on all warnings in tool results. Never call an estimate a classified resource.
+- Coordinates: x = easting, y = northing. Use "/" in Tcl paths, e.g. C:/data/pit1.str.
+- Report failures as they are. Never claim success without checking the result.
+```
+
+**Security:** keep tool approval on, especially for `surpac_run_tcl`, `surpac_run_python` and `surpac_run_function`. Do not use modes that approve everything automatically.
+
+**Update:** run `git pull`, then `python -m pip install -r requirements.txt`, and restart the agent.
 
 ## Usage
 
